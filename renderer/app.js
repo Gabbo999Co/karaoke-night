@@ -238,9 +238,9 @@ function filtered() {
   });
   const sort = $('sort').value;
   const coll = new Intl.Collator('it', { sensitivity: 'base' });
-  if (sort === 'title') list.sort((a, b) => coll.compare(a.title, b.title));
+  if (sort === 'artist') list.sort((a, b) => coll.compare(a.artist, b.artist) || coll.compare(a.title, b.title));
   else if (sort === 'new') list.sort((a, b) => b.added - a.added);
-  else list.sort((a, b) => coll.compare(a.artist, b.artist) || coll.compare(a.title, b.title));
+  else list.sort((a, b) => coll.compare(a.title, b.title) || coll.compare(a.artist, b.artist));
   return list;
 }
 function renderLibrary() {
@@ -259,7 +259,6 @@ function renderLibrary() {
     else art.append(el('span', 'ini', initials(s)));
     const tags = el('span', 'tags');
     if (s.duet) tags.append(el('span', 'chip', 'Duetto'));
-    if (s.instrumental) tags.append(el('span', 'chip', 'Senza voce'));
     b.append(art, tags, el('span', 't', s.title), el('span', 'a', s.artist));
     frag.append(b);
   });
@@ -448,7 +447,7 @@ var entrySeq = 1;
 function publishLibrary() {
   const songs = library.songs.map((s, i) => ({ i, t: s.title, a: s.artist, d: s.duet ? 1 : 0, v: s.instrumental ? 1 : 0, c: s.cover ? 1 : 0 }));
   const coll = new Intl.Collator('it', { sensitivity: 'base' });
-  songs.sort((x, y) => coll.compare(x.a, y.a) || coll.compare(x.t, y.t));
+  songs.sort((x, y) => coll.compare(x.t, y.t) || coll.compare(x.a, y.a));
   K.phoneLibrary(songs, library.songs.map(s => s.cover || null));
 }
 function publishQueue() {

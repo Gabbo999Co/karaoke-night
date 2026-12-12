@@ -118,7 +118,6 @@ function renderSongs() {
     const mid = el('div'); mid.append(el('b', null, s.t), el('span', null, s.a));
     const chips = el('div', 'chips');
     if (s.d) chips.append(el('i', null, 'Duetto'));
-    if (s.v) chips.append(el('i', null, 'Senza voce'));
     if (chips.children.length) mid.append(chips);
     const add = el('button', 'add' + (added.has(s.i) ? ' done' : ''), added.has(s.i) ? '✓' : '+');
     add.setAttribute('aria-label', 'Metti in coda ' + s.t);

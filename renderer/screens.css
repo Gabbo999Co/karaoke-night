@@ -32,8 +32,8 @@
 .filters .chip { cursor: pointer; font-size: 15px; padding: 8px 14px; min-height: 40px; }
 .filters .chip.on { background: var(--cyan); box-shadow: var(--glow-cyan); color: #06121a; }
 .filters .chip:focus-visible { outline: 2px solid var(--pink); }
-.grid { flex: 1; overflow-y: auto; padding: 24px 3vw 60px; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 22px; align-content: start; }
-.card { position: relative; border: 0; padding: 0 2px 4px; background: none; text-align: left; cursor: pointer; border-radius: 0; content-visibility: auto; contain-intrinsic-size: 190px 260px; }
+.grid { flex: 1; overflow-y: auto; padding: 36px 3vw 60px; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 22px; align-content: start; }
+.card { position: relative; border: 0; padding: 0 2px 4px; background: none; text-align: left; cursor: pointer; border-radius: 0; }
 .card .art { aspect-ratio: 1; border-radius: 16px; overflow: hidden; background: linear-gradient(135deg, #3a0f6e, #12052a); display: grid; place-items: center; transition: box-shadow .15s, transform .15s; border: 2px solid transparent; }
 .card .art img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .card .art .ini { font-family: Unbounded; font-size: 48px; font-weight: 800; color: rgba(255, 255, 255, .85); text-shadow: var(--glow-pink); }
