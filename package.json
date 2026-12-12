@@ -1,0 +1,79 @@
+{
+  "name": "karaoke-night",
+  "productName": "Karaoke Night",
+  "version": "0.7.0",
+  "description": "Karaoke che legge le canzoni UltraStar",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "setup": "electron-builder --win nsis --x64"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "electron-updater": "^6.8.11",
+    "qrcode": "^1.5.4",
+    "selfsigned": "^5.5.0",
+    "ws": "^8.23.2"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "author": "Karaoke Night",
+  "build": {
+    "appId": "it.karaokenight.app",
+    "productName": "Karaoke Night",
+    "copyright": "Karaoke Night",
+    "directories": {
+      "output": "dist-setup",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**/*",
+      "phone/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "Karaoke-Night-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Karaoke Night",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerLanguages": [
+        "it_IT"
+      ],
+      "language": "1040",
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true,
+      "uninstallDisplayName": "Karaoke Night"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Gabbo999Co",
+        "repo": "karaoke-night",
+        "releaseType": "release"
+      }
+    ]
+  },
+  "repository": "https://github.com/Gabbo999Co/karaoke-night"
+}

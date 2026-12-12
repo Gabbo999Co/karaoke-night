@@ -1,0 +1,101 @@
+KARAOKE NIGHT - versione 0.7
+==========================
+
+INSTALLAZIONE (novita' 0.7)
+1. Apri "Karaoke-Night-Setup-0.7.0.exe" e segui i passaggi. Non servono permessi da amministratore:
+   il programma si installa solo per il tuo utente.
+2. Alla fine trovi "Karaoke Night" sul desktop e nel menu Start. Per toglierlo:
+   Impostazioni di Windows > App > Karaoke Night > Disinstalla (record e impostazioni restano).
+3. Se prima usavi la versione nello zip, puoi cancellare quella cartella: impostazioni, record
+   e libreria sono gli stessi.
+
+AVVIO
+1. Apri "Karaoke Night" dal desktop o dal menu Start.
+2. Parte a schermo intero: F11 per uscire o rientrare.
+3. Windows potrebbe mostrare "Windows ha protetto il PC": clicca "Ulteriori informazioni"
+   e poi "Esegui comunque". Succede perché il programma non ha una firma digitale a pagamento.
+4. Quando Windows chiede se consentire l'accesso alla rete, scegli "Reti private" e "Consenti":
+   serve per collegare i telefoni come microfono.
+
+CANZONI
+- Per cambiare titolo, artista, anno, lingua, genere o copertina: apri la canzone e premi
+  "Modifica". Le modifiche finiscono nel file .txt (valgono anche in UltraStar Deluxe);
+  la prima volta viene salvata una copia di sicurezza del file originale (.txt.bak).
+- Vai su Canta e scegli la cartella "songs" (quella di UltraStar Deluxe o di USDB Syncer).
+- Se una canzone ha la base senza voce, l'app la usa da sola. La riconosce se il .txt ha la riga
+  #INSTRUMENTAL, oppure dal nome del file: "(Instrumental)", "instrumental", "[instr]", "no_vocals".
+  Allo stesso modo riconosce la voce sola: "(Vocals)", "vocals".
+  Quindi basta mettere nella cartella della canzone i file creati da Ultimate Vocal Remover
+  e premere Impostazioni > Aggiorna libreria.
+  Con il cursore "Voce guida" puoi aggiungere un po' della voce originale.
+
+TELEFONO COME MICROFONO
+- PC e telefono sulla stessa rete Wi-Fi.
+- Inquadra il codice QR nella schermata iniziale (o scrivi l'indirizzo nel browser del telefono).
+- Il browser avvisa che la connessione "non e' privata": tocca Avanzate e poi Procedi.
+  E' normale: il certificato lo crea il tuo PC e non un'azienda esterna.
+- Scrivi il tuo nome, tocca Collegati e consenti il microfono.
+- I tasti sul telefono fanno anche da telecomando (frecce, OK, Indietro).
+- SE LA PAGINA SUL TELEFONO RESTA BIANCA: nella schermata iniziale premi
+  "Il telefono non si collega?". Quasi sempre e' il firewall di Windows o la rete di casa
+  impostata come "Pubblica" (va messa "Privata").
+
+CODA DAL TELEFONO (novita' 0.7)
+- Sul telefono, in basso, ci sono tre schede: Microfono, Canzoni e Coda.
+- In "Canzoni" cerchi per titolo o artista e tocchi + per mettere la canzone in coda.
+  Ognuno puo' avere al massimo 5 canzoni in coda. In "Coda" vedi l'ordine e puoi togliere le tue.
+- Chi vuole solo scegliere canzoni (senza cantare) puo' entrare con "Solo per scegliere le canzoni".
+- Sul PC la coda compare nella schermata iniziale e nella libreria. "Canta la prossima" apre la
+  canzone e mette come primo cantante il telefono di chi l'ha chiesta.
+- Anche dal PC: apri una canzone e premi "Metti in coda".
+- Alla fine di ogni canzone il pulsante "Prossima: ..." fa partire la successiva.
+
+PIU' SPETTACOLO (novita' 0.7)
+- Alla fine di ogni frase compare il giudizio (Perfetto!, Ottimo!, Bene) e cresce la combo.
+- Campanella sulle note d'oro, applausi e coriandoli a fine canzone se canti bene o fai un record.
+- Nei risultati vedi frasi perfette, combo migliore e note d'oro.
+- Gli effetti sonori si spengono in Impostazioni > Gioco.
+
+AGGIORNAMENTI AUTOMATICI (novita' 0.7)
+- In Impostazioni > Programma vedi la versione e lo stato degli aggiornamenti.
+- Quando sono attivi, il programma controlla da solo all'avvio, scarica la versione nuova
+  e la installa quando lo chiudi (oppure subito con "Riavvia e aggiorna").
+
+COMANDI
+- Frecce e Invio per muoverti, Esc per tornare indietro o mettere in pausa, F11 per uscire o rientrare nello schermo intero.
+
+TEST DEL MICROFONO (novita' 0.2)
+- Impostazioni > Test del microfono > Fai il test. Dura 40 secondi:
+  l'app suona una nota (barra grigia) e tu stai zitto, poi la ripeti
+  cantando "la" (barra colorata). Il nome della nota e' scritto nella barra.
+- Alla fine vedi l'analisi: ritardo, volume, note prese, casse nel microfono, Wi-Fi.
+  Con "Usa ... ms" imposti subito il ritardo consigliato.
+- La stessa analisi c'e' anche dopo ogni canzone: "Analisi tecnica" nei risultati.
+- "Copia rapporto" o "Salva rapporto" ti danno un testo da mandare a Claude.
+
+SPARTITO
+- Di base le note scorrono da destra verso la linea luminosa: si cantano quando la toccano.
+- L'altezza della corsia e' fissa e contiene tutte le note della canzone.
+- La tua voce e' la scia luminosa: diventa bianca quando sei sulla nota giusta.
+- In Impostazioni > Gioco > Spartito puoi tornare alla vista "A pagine".
+
+NUOVO MOTORE AUDIO (0.5)
+- Base, voce guida e canzone vengono caricate in memoria e suonate con un unico orologio:
+  restano allineate anche dopo pause, riprese e cambi di volume della voce.
+- Le canzoni ci mettono un attimo in piu' a partire (caricamento).
+- Se avevi gia' calibrato: rifai la calibrazione e il test del microfono.
+
+RITARDI: COME SISTEMARLI (novita' 0.3)
+Ci sono due ritardi diversi:
+- RITARDO AUDIO: il suono arriva alle orecchie dopo che il PC lo manda (molto con cuffie o
+  casse Bluetooth). Sposta lo spartito e il testo.
+  Impostazioni > Audio > "Calibra a tempo di musica": batti la barra spaziatrice sui 16 colpi.
+  Mentre canti puoi ritoccarlo con le frecce <- e -> (anche dal telefono).
+- RITARDO MICROFONO: la voce arriva all'app un po' dopo che canti. Sposta solo la tua voce.
+  Si trova da solo con il Test del microfono.
+Ordine consigliato: 1) calibra l'audio, 2) fai il test del microfono, 3) canta.
+
+I dati (impostazioni, record) sono salvati in %APPDATA%\Karaoke Night.
+Se qualcosa va storto, l'errore finisce in %APPDATA%\Karaoke Night\errori.txt
+(Impostazioni > Gioco > "Apri il file degli errori"): mandalo a Claude.
+Caratteri Unbounded e Outfit: licenza SIL Open Font License.

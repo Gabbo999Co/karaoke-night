@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data: blob:; media-src 'self' file: blob:; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>Karaoke Night</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="screens.css">
+</head>
+<body>
+<div class="sky"></div><div class="sun"></div><div class="floor"></div>
+
+<!-- HOME -->
+<section id="home" class="screen home">
+  <div class="home-main">
+    <h1 class="logo"><span class="l1">Karaoke</span><span class="l2">Night</span></h1>
+    <p class="tag">Le tue canzoni UltraStar, la tua festa.</p>
+    <nav class="menu">
+      <button class="btn hot nav big" data-go="library">Canta</button>
+      <button class="btn nav" data-go="settings">Impostazioni</button>
+      <button class="btn nav" id="quitBtn">Esci</button>
+    </nav>
+  </div>
+  <aside class="phonecard panel">
+    <h3>Il telefono è il microfono</h3>
+    <div class="qrwrap"><img id="qr" alt="Codice QR per collegare il telefono"><div id="qrWait" class="muted">Avvio…</div></div>
+    <div id="phoneUrl" class="url"></div>
+    <ol class="steps">
+      <li>Telefono e PC sulla stessa rete Wi-Fi.</li>
+      <li>Inquadra il codice o scrivi l'indirizzo nel browser del telefono.</li>
+      <li>Se compare un avviso di sicurezza, tocca <b>Avanzate</b> e poi <b>Procedi</b>: è il tuo PC.</li>
+    </ol>
+    <div id="phoneList" class="phonelist"></div>
+    <button class="btn small nav" id="netHelpBtn">Il telefono non si collega?</button>
+  </aside>
+</section>
+
+<!-- LIBRERIA -->
+<section id="library" class="screen" hidden>
+  <header class="libhead">
+    <button class="btn icon nav" data-go="home" aria-label="Indietro">←</button>
+    <h2>Canzoni <span id="libCount" class="muted"></span></h2>
+    <input type="search" id="search" class="nav" placeholder="Cerca titolo o artista" aria-label="Cerca">
+    <div class="filters" id="filters">
+      <button class="chip nav on" data-f="all">Tutte</button>
+      <button class="chip nav" data-f="instr">Senza voce</button>
+      <button class="chip nav" data-f="duet">Duetti</button>
+      <button class="chip nav" data-f="video">Con video</button>
+    </div>
+    <select id="sort" class="nav" aria-label="Ordina">
+      <option value="artist">Per artista</option>
+      <option value="title">Per titolo</option>
+      <option value="new">Ultime aggiunte</option>
+    </select>
+    <button class="btn small nav" id="randomBtn">A caso</button>
+  </header>
+  <div id="libEmpty" class="empty" hidden>
+    <h2>Dove sono le tue canzoni?</h2>
+    <p class="muted">Scegli la cartella <b>songs</b> (quella di UltraStar o di USDB Syncer). Leggo tutte le sottocartelle.</p>
+    <button class="btn hot nav" id="pickFirst">Scegli la cartella</button>
+  </div>
+  <div id="scanning" class="empty" hidden><h2>Cerco le canzoni…</h2><p id="scanN" class="muted"></p></div>
+  <div id="grid" class="grid"></div>
+</section>
+
+<!-- IMPOSTAZIONI -->
+<section id="settings" class="screen" hidden>
+  <header class="libhead">
+    <button class="btn icon nav" data-go="home" aria-label="Indietro">←</button>
+    <h2>Impostazioni</h2>
+  </header>
+  <div class="settings">
+    <div class="panel box">
+      <h3>Cartelle delle canzoni</h3>
+      <ul id="folderList" class="folders"></ul>
+      <div class="row"><button class="btn small nav" id="addFolder">Aggiungi cartella</button><button class="btn small nav" id="rescan">Aggiorna libreria</button></div>
+    </div>
+    <div class="panel box">
+      <h3>Audio: casse o cuffie</h3>
+      <p class="muted small">Il suono arriva alle tue orecchie un po' dopo che l'app lo manda: poco con le casse del PC, molto con le cuffie Bluetooth. Questo ritardo sposta lo spartito, così le note coincidono con la musica che senti.</p>
+      <label><span>Ritardo audio <b id="latAudioV"></b></span><input type="range" id="latAudio" min="0" max="500" step="10" class="nav"></label>
+      <button class="btn hot nav" id="calibGo">Calibra a tempo di musica</button>
+      <p class="muted small">Anche mentre canti puoi correggerlo con le frecce ← e → (o dal telefono).</p>
+    </div>
+    <div class="panel box">
+      <h3>Microfono del PC</h3>
+      <select id="pcMic" class="nav"></select>
+      <div class="meter"><i id="micLevel"></i></div>
+      <p class="muted">Nota che senti: <b id="micNote">—</b> <button class="btn small nav" id="micTest">Prova</button></p>
+      <label><span>Ritardo microfono PC <b id="latPcV"></b></span><input type="range" id="latPc" min="0" max="400" step="10" class="nav"></label>
+      <label><span>Ritardo telefoni <b id="latPhoneV"></b></span><input type="range" id="latPhone" min="0" max="500" step="10" class="nav"></label>
+      <p class="muted small">Questi ritardi spostano solo la tua voce. Il modo più facile per trovarli è il test del microfono.</p>
+    </div>
+    <div class="panel box">
+      <h3>Test del microfono</h3>
+      <p class="muted small">Un esercizio di 40 secondi: prima ascolti quattro note in silenzio, poi canti "la" sulle note. Alla fine ti dico se il ritardo è giusto, se prendi le note e se il microfono sente le casse.</p>
+      <label><span>Con quale microfono?</span><select id="testSrc" class="nav"></select></label>
+      <button class="btn hot nav" id="testGo">Fai il test</button>
+      <p class="muted small">Puoi avere lo stesso rapporto anche dopo una canzone vera: premi "Analisi tecnica" nella schermata dei risultati.</p>
+    </div>
+    <div class="panel box">
+      <h3>Gioco</h3>
+      <label>Difficoltà <select id="tol" class="nav"><option value="2">Facile</option><option value="1">Normale</option><option value="0.5">Difficile</option></select></label>
+      <label><span>Spartito</span><select id="scrollMode" class="nav"><option value="scroll">Scorrevole (le note arrivano da destra)</option><option value="page">A pagine (una frase alla volta)</option></select></label>
+      <label class="check"><input type="checkbox" id="showVideo" class="nav"> Mostra il video della canzone</label>
+      <label class="check"><input type="checkbox" id="sfx" class="nav"> Effetti sonori (campanella e applausi)</label>
+      <label><span>Volume voce guida predefinito <b id="guideV"></b></span><input type="range" id="guide" min="0" max="100" step="5" class="nav"></label>
+      <p class="muted small">Funziona solo con le canzoni che hanno la base senza voce (#INSTRUMENTAL).</p>
+      <button class="btn small nav" id="openLog">Apri il file degli errori</button>
+    </div>
+    <div class="panel box">
+      <h3>Programma</h3>
+      <p>Karaoke Night <b id="appVer"></b></p>
+      <p class="muted small" id="updText"></p>
+      <div class="row left"><button class="btn small nav" id="updCheck">Cerca aggiornamenti</button><button class="btn hot small nav" id="updInstall" hidden>Riavvia e aggiorna</button></div>
+    </div>
+  </div>
+</section>
+
+<!-- CANTO -->
+<section id="sing" class="screen" hidden>
+  <video id="vid" muted playsinline></video>
+  <div id="singBg"></div>
+  <header class="singtop">
+    <img id="sCover" alt="">
+    <div class="st"><b id="sTitle"></b><span id="sArtist" class="muted"></span></div>
+    <div class="prog"><i id="sProg"></i></div>
+    <span id="sTime" class="muted"></span>
+  </header>
+  <div class="lanes"><canvas id="lanes"></canvas><div id="laneLabels"></div></div>
+  <div id="lyrics" class="lyrics"></div>
+  <div id="countdown"></div>
+</section>
+
+<!-- CODA -->
+<aside id="queueBox" class="queuebox panel" hidden>
+  <div class="qhead"><b>In coda</b><span id="qCount" class="qcount">0</span></div>
+  <ol id="qList" class="qlist"></ol>
+  <div class="row"><button class="btn hot small nav" id="qNext">Canta la prossima</button><button class="btn small nav" id="qClear">Svuota</button></div>
+</aside>
+
+<!-- SCHEDA CANZONE -->
+<div id="sheet" class="overlay" hidden>
+  <div class="sheet panel">
+    <div class="sheetcover"><img id="shCover" alt=""></div>
+    <div class="sheetinfo">
+      <h2 id="shTitle"></h2>
+      <p id="shArtist" class="artist"></p>
+      <div id="shBadges" class="badges"></div>
+      <h3 class="sub">Chi canta?</h3>
+      <div class="count" id="shCount"></div>
+      <div id="shSlots" class="slots"></div>
+      <div id="shGuideRow"><label><span>Voce guida <b id="shGuideV"></b></span><input type="range" id="shGuide" min="0" max="100" step="5" class="nav"></label></div>
+      <div class="row"><button class="btn hot nav" id="shGo">Canta!</button><button class="btn nav" id="shQueue">Metti in coda</button><button class="btn nav" id="shEdit">Modifica</button><button class="btn nav" id="shClose">Indietro</button></div>
+    </div>
+    <div class="records"><h3 class="sub">Record</h3><ol id="shRecords"></ol></div>
+  </div>
+</div>
+
+<!-- PAUSA -->
+<div id="pause" class="overlay" hidden>
+  <div class="panel pausebox">
+    <h2>Pausa</h2>
+    <div id="pGuideRow"><label><span>Voce guida <b id="pGuideV"></b></span><input type="range" id="pGuide" min="0" max="100" step="5" class="nav"></label></div>
+    <button class="btn hot nav" id="pResume">Riprendi</button>
+    <button class="btn nav" id="pRestart">Ricomincia</button>
+    <button class="btn nav" id="pQuit">Esci dalla canzone</button>
+  </div>
+</div>
+
+<!-- RISULTATI -->
+<div id="results" class="overlay" hidden>
+  <div class="panel resbox">
+    <p class="muted" id="rSong"></p>
+    <div id="rList" class="rlist"></div>
+    <div class="row"><button class="btn hot nav" id="rNext" hidden></button><button class="btn nav" id="rAgain">Ricanta</button><button class="btn nav" id="rDiag">Analisi tecnica</button><button class="btn nav" id="rOther">Un'altra canzone</button></div>
+  </div>
+</div>
+
+<!-- MODIFICA CANZONE -->
+<div id="edit" class="overlay" hidden>
+  <div class="panel editbox">
+    <h2>Modifica canzone</h2>
+    <div class="ecover">
+      <div class="drop" id="eDrop"><img id="eCover" alt="" hidden><span id="eDropText">Trascina qui un'immagine</span></div>
+      <button class="btn small nav" id="ePick">Scegli immagine…</button>
+      <button class="btn small nav" id="eSearch">Cerca copertina su internet</button>
+      <button class="btn small nav" id="eNoCover">Togli copertina</button>
+    </div>
+    <div class="efields">
+      <label class="wide">Titolo<input type="text" id="eTitle" class="nav" maxlength="120"></label>
+      <label class="wide">Artista<input type="text" id="eArtist" class="nav" maxlength="120"></label>
+      <label>Anno<input type="text" id="eYear" class="nav" maxlength="4" inputmode="numeric"></label>
+      <label>Lingua<input type="text" id="eLang" class="nav" maxlength="40" list="langs"></label>
+      <label class="wide">Genere<input type="text" id="eGenre" class="nav" maxlength="60"></label>
+      <datalist id="langs"><option value="Italian"><option value="English"><option value="Spanish"><option value="French"><option value="German"><option value="Portuguese"></datalist>
+    </div>
+    <p class="note muted small">Le modifiche vengono scritte nel file .txt della canzone, quindi valgono anche in UltraStar Deluxe. La prima volta salvo una copia di sicurezza del file originale (.txt.bak).</p>
+    <div class="row"><button class="btn hot nav" id="eSave">Salva</button><button class="btn nav" id="eCancel">Annulla</button></div>
+  </div>
+</div>
+
+<!-- AIUTO COLLEGAMENTO TELEFONO -->
+<div id="netHelp" class="overlay" hidden>
+  <div class="panel nethelp">
+    <h2>Il telefono non si collega?</h2>
+    <p class="muted">Se sul telefono la pagina resta bianca e non carica, la richiesta non arriva al PC. Controlla questi punti dall'alto in basso.</p>
+    <div class="nstep"><b>1. Stessa Wi-Fi</b><p>Il telefono deve essere sulla stessa rete Wi-Fi del PC: niente dati mobili, niente rete "ospiti".</p></div>
+    <div class="nstep" id="nsProfile"><b>2. Rete di casa "privata"</b><p id="nsProfileText">Controllo…</p>
+      <button class="btn small nav" id="nsOpenNet" hidden>Apri le impostazioni di rete</button></div>
+    <div class="nstep"><b>3. Firewall di Windows</b><p>Windows potrebbe bloccare le connessioni in arrivo. Questo pulsante aggiunge un permesso solo per Karaoke Night (Windows ti chiederà conferma).</p>
+      <div class="row"><button class="btn small hot nav" id="nsFirewall">Sblocca nel firewall</button><span id="nsFwResult" class="muted"></span></div></div>
+    <div class="nstep"><b>4. Prova gli altri indirizzi</b><p>Se il PC ha più schede di rete, il codice QR potrebbe usare quella sbagliata. Scrivi nel browser del telefono uno di questi indirizzi (con https://):</p>
+      <ul id="nsAddrs" class="addrs"></ul></div>
+    <div class="row"><button class="btn nav" id="nsClose">Chiudi</button></div>
+  </div>
+</div>
+
+<!-- CALIBRAZIONE AUDIO -->
+<div id="calib" class="overlay" hidden>
+  <div class="panel calibbox">
+    <h2>Calibra il ritardo audio</h2>
+    <p id="cText">Sentirai 4 colpi per prendere il tempo, poi altri 16. Su ognuno dei 16 premi la <b>barra spaziatrice</b> (oppure clicca il cerchio). Segui solo il suono, meglio a occhi chiusi.</p>
+    <button id="cTap" class="tap" aria-label="Batti a tempo">●</button>
+    <div id="cProg" class="cprog"></div>
+    <p id="cResult" class="cres"></p>
+    <div class="row"><button class="btn hot nav" id="cStart">Inizia</button><button class="btn nav" id="cClose">Chiudi</button></div>
+  </div>
+</div>
+
+<!-- ANALISI TECNICA -->
+<div id="diag" class="overlay" hidden>
+  <div class="panel diagbox">
+    <h2>Analisi tecnica</h2>
+    <p id="dSub" class="muted"></p>
+    <div id="dTabs" class="count"></div>
+    <div id="dCards" class="dcards"></div>
+    <div class="curvebox"><canvas id="dCurve"></canvas></div>
+    <div class="row">
+      <button class="btn hot nav" id="dApply" hidden></button>
+      <button class="btn nav" id="dCopy">Copia rapporto</button>
+      <button class="btn nav" id="dSave">Salva rapporto</button>
+      <button class="btn nav" id="dClose">Chiudi</button>
+    </div>
+  </div>
+</div>
+
+<canvas id="confetti" hidden></canvas>
+<div id="toast" hidden></div>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

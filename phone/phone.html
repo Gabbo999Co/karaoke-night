@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#07020f">
+<title>Karaoke Night</title>
+<style>
+@font-face { font-family: 'Unbounded'; src: url('/fonts/Unbounded.ttf'); font-weight: 200 900; }
+@font-face { font-family: 'Outfit'; src: url('/fonts/Outfit.ttf'); font-weight: 100 900; }
+:root { --pink: #ff2bd6; --cyan: #22e4ff; --c: #ff2bd6; --dim: #b9acdf; --line: rgba(190,150,255,.25); }
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body { background: radial-gradient(80% 50% at 50% 0%, #3a0b6e, #07020f 70%) fixed; color: #f7f2ff; font: 18px/1.4 Outfit, system-ui, sans-serif; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+h1 { font-family: Unbounded, sans-serif; font-size: 30px; margin: 0; line-height: 1.05; color: #fff0fc; text-shadow: 0 0 6px var(--pink), 0 0 20px var(--pink); }
+h1 span { display: block; color: #e6fdff; text-shadow: 0 0 6px var(--cyan), 0 0 20px var(--cyan); }
+input { width: 100%; min-height: 52px; border-radius: 14px; border: 2px solid var(--line); background: rgba(10,4,22,.7); color: #fff; font: inherit; font-size: 18px; padding: 0 16px; }
+input:focus { outline: none; border-color: var(--cyan); }
+button { font: inherit; color: inherit; cursor: pointer; }
+.go { width: 100%; min-height: 62px; border-radius: 999px; border: 0; font: 700 20px Unbounded, sans-serif; color: #fff; background: linear-gradient(90deg, #ff2bd6, #8f3bff); box-shadow: 0 0 24px rgba(255,43,214,.6); }
+.ghost { width: 100%; min-height: 52px; border-radius: 999px; border: 2px solid var(--line); background: rgba(20,8,40,.6); font-weight: 600; }
+/* ingresso */
+#join { padding: max(24px, env(safe-area-inset-top)) 22px 28px; display: grid; gap: 16px; }
+.lbl { color: var(--dim); font-size: 16px; margin-bottom: -8px; }
+.colors { display: flex; gap: 12px; }
+.colors button { width: 50px; height: 50px; border-radius: 50%; border: 3px solid transparent; background: var(--k); box-shadow: 0 0 14px var(--k); }
+.colors button.on { border-color: #fff; }
+.err { color: #ffb3c8; text-align: center; margin: 0; }
+/* app */
+#app { min-height: 100%; display: flex; flex-direction: column; }
+.top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 10px; padding: max(12px, env(safe-area-inset-top)) 16px 12px; background: rgba(7,2,15,.88); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+.top .dot { width: 14px; height: 14px; border-radius: 50%; background: var(--c); box-shadow: 0 0 10px var(--c); }
+.top b { flex: 1; font-size: 18px; }
+.top .st { font-size: 13px; color: var(--dim); }
+.page { flex: 1; padding: 16px 16px 96px; }
+.tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: grid; grid-template-columns: repeat(3, 1fr); background: rgba(7,2,15,.94); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+.tabs button { position: relative; min-height: 64px; border: 0; background: none; color: var(--dim); font-weight: 700; font-size: 15px; display: grid; place-items: center; gap: 2px; }
+.tabs button svg { width: 24px; height: 24px; }
+.tabs button.on { color: #fff; }
+.tabs button.on svg { filter: drop-shadow(0 0 6px var(--c)); color: var(--c); }
+.badge { position: absolute; top: 8px; left: calc(50% + 8px); min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--cyan); color: #06121a; font-size: 12px; display: grid; place-items: center; }
+/* microfono */
+.ring { position: relative; width: min(68vw, 300px); aspect-ratio: 1; margin: 18px auto 10px; border-radius: 50%; display: grid; place-items: center;
+  border: 4px solid var(--c); box-shadow: 0 0 30px var(--c), inset 0 0 30px var(--c); transition: transform .08s; }
+.ring b { font-family: Unbounded, sans-serif; font-size: 60px; }
+.ring small { position: absolute; bottom: 22%; color: var(--dim); }
+.center { text-align: center; color: var(--dim); }
+.pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 18px; }
+.pad button { min-height: 58px; border-radius: 16px; border: 2px solid var(--line); background: rgba(20,8,40,.7); font: 700 20px Outfit, sans-serif; }
+.pad button:active { border-color: var(--cyan); box-shadow: 0 0 14px var(--cyan); }
+.pad .ok { background: var(--c); color: #12002b; border: 0; }
+/* canzoni */
+.search { position: sticky; top: 64px; z-index: 4; padding-bottom: 10px; background: linear-gradient(#0b0418 80%, transparent); }
+.list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.song { display: grid; grid-template-columns: 56px 1fr auto; gap: 12px; align-items: center; padding: 8px; border-radius: 16px; background: rgba(255,255,255,.05); }
+.song .art { width: 56px; height: 56px; border-radius: 10px; object-fit: cover; background: linear-gradient(135deg, #3a0f6e, #12052a); display: grid; place-items: center; font: 800 18px Unbounded, sans-serif; color: rgba(255,255,255,.8); overflow: hidden; }
+.song .art img { width: 100%; height: 100%; object-fit: cover; }
+.song b, .qitem b { display: block; font-size: 17px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.song span, .qitem div span { display: block; font-size: 14px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.song .chips { display: flex; gap: 4px; margin-top: 3px; }
+.song .chips i { font-style: normal; font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--dim); }
+.add { width: 48px; height: 48px; border-radius: 50%; border: 0; background: var(--c); color: #12002b; font-size: 28px; font-weight: 800; line-height: 1; box-shadow: 0 0 12px var(--c); }
+.add.done { background: #b6ff3b; box-shadow: 0 0 12px #b6ff3b; font-size: 22px; }
+.hint { color: var(--dim); text-align: center; font-size: 15px; padding: 10px; }
+/* coda */
+.qitem { display: grid; grid-template-columns: 34px 1fr auto; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 16px; background: rgba(255,255,255,.05); }
+.qitem .n { font: 800 18px Unbounded, sans-serif; color: var(--cyan); text-align: center; }
+.qitem.mine { border: 2px solid var(--c); }
+.qitem .rm { min-height: 40px; padding: 0 14px; border-radius: 999px; border: 2px solid var(--line); background: none; font-size: 15px; }
+#toast { position: fixed; left: 50%; bottom: 84px; translate: -50% 0; z-index: 9; padding: 10px 18px; border-radius: 999px; background: #fff; color: #12002b; font-weight: 700; max-width: 90vw; text-align: center; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
+</style>
+</head>
+<body>
+<section id="join">
+  <h1>Karaoke<span>Night</span></h1>
+  <p style="margin:0;color:var(--dim)">Questo telefono diventa il tuo microfono, e da qui scegli le canzoni da mettere in coda.</p>
+  <div class="lbl">Il tuo nome</div>
+  <input id="name" maxlength="18" autocomplete="nickname" placeholder="Es. Giulia">
+  <div class="lbl">Il tuo colore</div>
+  <div class="colors" id="colors"></div>
+  <button class="go" id="go">Collegati e canta</button>
+  <button class="ghost" id="goNoMic">Solo per scegliere le canzoni</button>
+  <p id="err" class="err" hidden></p>
+</section>
+
+<section id="app" hidden>
+  <header class="top"><span class="dot"></span><b id="who"></b><span id="state" class="st">collegato</span></header>
+
+  <div class="page" id="pMic">
+    <div id="micOn">
+      <div class="ring" id="ring"><b id="note">—</b><small>la tua nota</small></div>
+      <p class="center">Tieni lo schermo acceso mentre canti.</p>
+    </div>
+    <div id="micOff" class="center" hidden>
+      <p>Il microfono è spento: sei collegato solo per scegliere le canzoni.</p>
+      <button class="go" id="micStart">Attiva il microfono</button>
+    </div>
+    <div class="pad">
+      <button data-k="back">Indietro</button><button data-k="up">▲</button><button data-k="ok" class="ok">OK</button>
+      <button data-k="left">◀</button><button data-k="down">▼</button><button data-k="right">▶</button>
+    </div>
+  </div>
+
+  <div class="page" id="pSongs" hidden>
+    <div class="search"><input id="q" type="search" placeholder="Cerca titolo o artista" autocomplete="off"></div>
+    <ul class="list" id="songs"></ul>
+    <p class="hint" id="songsHint"></p>
+  </div>
+
+  <div class="page" id="pQueue" hidden>
+    <ul class="list" id="queue"></ul>
+    <p class="hint" id="queueHint">La coda è vuota. Scegli una canzone da "Canzoni"!</p>
+  </div>
+
+  <nav class="tabs">
+    <button data-tab="pMic" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Microfono</button>
+    <button data-tab="pSongs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="7" cy="17" r="3"/><circle cx="17" cy="15" r="3"/><path d="M10 17V5l10-2v12"/></svg>Canzoni</button>
+    <button data-tab="pQueue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Coda<span class="badge" id="qBadge" hidden>0</span></button>
+  </nav>
+</section>
+<div id="toast" hidden></div>
+<script src="phone.js"></script>
+</body>
+</html>

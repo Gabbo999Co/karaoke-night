@@ -1,0 +1,1526 @@
+// Karaoke Night - interfaccia
+'use strict';
+{
+const K = window.karaoke;
+const $ = id => document.getElementById(id);
+const COLORS = ['#ff2bd6', '#22e4ff', '#b6ff3b', '#ffb02e'];
+const DEFAULTS = { folders: [], pcMic: 'default', latPc: 60, latPhone: 120, tol: 1, video: true, port: 5443, guide: 0, players: 1, scroll: true, latAudio: 60, sfx: true };
+
+let settings = { ...DEFAULTS };
+let library = { songs: [] };
+let scores = {};
+let phones = [];                       // telefoni collegati
+const phoneData = new Map();           // id -> { p, r, at }
+const arrivals = new Map();            // id -> istanti di arrivo dei dati (per l'analisi)
+let toastT = 0;
+
+function toast(msg, ms = 4000) {
+  const t = $('toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, ms);
+}
+const saveSettings = () => K.setSettings(settings);
+const fmt = s => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+/* ================= NAVIGAZIONE (tastiera, telecomando dal telefono) ================= */
+let current = 'home';
+function show(id) {
+  for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id;
+  current = id;
+  document.body.classList.toggle('singing', id === 'sing');
+  if (id === 'library') renderLibrary();
+  if (id === 'settings') renderSettings();
+  if (id !== 'library') stopPreview();
+  renderQueue();
+  requestAnimationFrame(() => focusFirst());
+}
+function topLayer() {
+  for (const id of ['edit', 'netHelp', 'calib', 'diag', 'results', 'pause', 'sheet']) if (!$(id).hidden) return $(id);
+  return $(current);
+}
+function focusables() {
+  return [...topLayer().querySelectorAll('.nav, .card, button, input, select')].filter(e => e.offsetParent !== null && !e.disabled);
+}
+function focusFirst() {
+  const layer = topLayer();
+  const f = layer.querySelector('.btn.hot') || focusables()[0];
+  if (f) f.focus({ preventScroll: false });
+}
+function moveFocus(dir) {
+  const list = focusables(); if (!list.length) return;
+  const a = document.activeElement;
+  if (!list.includes(a)) { list[0].focus(); return; }
+  const r = a.getBoundingClientRect(), ax = r.left + r.width / 2, ay = r.top + r.height / 2;
+  let best = null, bd = Infinity;
+  for (const e of list) {
+    if (e === a) continue;
+    const q = e.getBoundingClientRect(), x = q.left + q.width / 2, y = q.top + q.height / 2;
+    const dx = x - ax, dy = y - ay;
+    const ok = dir === 'left' ? dx < -4 : dir === 'right' ? dx > 4 : dir === 'up' ? dy < -4 : dy > 4;
+    if (!ok) continue;
+    const main = dir === 'left' || dir === 'right' ? Math.abs(dx) : Math.abs(dy);
+    const side = dir === 'left' || dir === 'right' ? Math.abs(dy) : Math.abs(dx);
+    const d = main + side * 2.5;
+    if (d < bd) { bd = d; best = e; }
+  }
+  if (best) { best.focus(); best.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+}
+function back() {
+  if (!$('edit').hidden) { closeEdit(); return; }
+  if (!$('netHelp').hidden) { closeNetHelp(); return; }
+  if (!$('calib').hidden) { closeCalib(); return; }
+  if (!$('diag').hidden) { closeDiag(); return; }
+  if (!$('results').hidden) { closeResults(); return; }
+  if (!$('pause').hidden) { resume(); return; }
+  if (!$('sheet').hidden) { closeSheet(); return; }
+  if (current === 'sing') { pause(); return; }
+  if (current !== 'home') show('home');
+}
+function handleKey(key, e) {
+  const a = document.activeElement;
+  const typing = a && (a.tagName === 'INPUT' && a.type !== 'range' && a.type !== 'checkbox');
+  if (key === 'Escape' || key === 'back') { e && e.preventDefault(); back(); return; }
+  if (!$('calib').hidden && CAL.running && (key === ' ' || key === 'ok')) { e && e.preventDefault(); calibTap(); return; }
+  if (current === 'sing' && $('pause').hidden && $('results').hidden && $('diag').hidden) {
+    if (key === ' ' || key === 'ok') { e && e.preventDefault(); pause(); }
+    const step = { ArrowLeft: -10, left: -10, ArrowRight: 10, right: 10 }[key];
+    if (step) { e && e.preventDefault(); nudgeAudio(step); }
+    return;
+  }
+  const map = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', up: 'up', down: 'down', left: 'left', right: 'right' };
+  if (map[key]) {
+    if (typing && (key === 'ArrowLeft' || key === 'ArrowRight')) return;
+    if (a && a.tagName === 'INPUT' && a.type === 'range' && (key === 'ArrowLeft' || key === 'ArrowRight')) return;
+    if (a && a.tagName === 'SELECT' && e) return;
+    e && e.preventDefault(); moveFocus(map[key]); return;
+  }
+  if (key === 'ok' && a) a.click();
+}
+document.addEventListener('keydown', e => {
+  if (e.key === 'F11') { e.preventDefault(); K.fullscreen(); return; }
+  handleKey(e.key, e);
+});
+K.on('phone-key', ({ key }) => handleKey(key));
+document.addEventListener('click', e => {
+  const go = e.target.closest('[data-go]');
+  if (go) show(go.dataset.go);
+});
+
+// Durante il canto: ← e → spostano lo spartito rispetto alla musica che senti
+function nudgeAudio(step) {
+  settings.latAudio = Math.max(0, Math.min(500, settings.latAudio + step));
+  saveSettings();
+  toast(`Ritardo audio ${settings.latAudio} ms  ·  ← spartito prima   → spartito dopo`, 2500);
+}
+
+/* ================= TELEFONI ================= */
+K.on('phones', list => {
+  phones = list;
+  renderPhones();
+  if (!$('sheet').hidden) renderSlots();
+  if (current === 'settings') renderSettings();
+});
+K.on('phone-pitch', d => {
+  const now = performance.now();
+  if (d.p != null && !isFinite(d.p)) d.p = null;
+  phoneData.set(d.id, { p: d.p, r: d.r, at: now });
+  if (G && !G.master.paused && !G.ended) { const a = arrivals.get(d.id); if (a && a.length < 40000) a.push(now); }
+});
+function renderPhones() {
+  const box = $('phoneList'); box.textContent = '';
+  if (!phones.length) { box.append(el('p', 'muted small', 'Nessun telefono collegato.')); return; }
+  phones.forEach((ph, i) => {
+    const row = el('div', 'phone');
+    const dot = el('span', 'dot'); dot.style.color = ph.color || COLORS[i % 4];
+    const live = el('span', 'live', '—'); live.dataset.phone = ph.id;
+    row.append(dot, el('b', null, ph.name), live);
+    box.append(row);
+  });
+}
+function phonePitch(id) {
+  const d = phoneData.get(id);
+  if (!d || performance.now() - d.at > 250) return { p: null, r: 0 };
+  return d;
+}
+let phoneInfo = null;
+async function startPhones() {
+  try {
+    const info = phoneInfo = await K.startPhones(settings.port);
+    $('qr').src = info.qr; $('qrWait').hidden = true; $('phoneUrl').textContent = info.url.replace('https://', '');
+  } catch (err) { $('qrWait').textContent = 'Non riesco ad avviare il collegamento: ' + err.message; }
+}
+
+/* ---- aiuto: il telefono non si collega ---- */
+async function openNetHelp() {
+  $('netHelp').hidden = false; requestAnimationFrame(() => $('nsClose').focus({ preventScroll: true }));
+  const ul = $('nsAddrs'); ul.textContent = '';
+  for (const a of (phoneInfo && phoneInfo.all) || []) { const li = el('li', null, a.url); li.append(el('span', null, a.name)); ul.append(li); }
+  $('nsFwResult').textContent = '';
+  const box = $('nsProfile'); box.className = 'nstep'; $('nsOpenNet').hidden = true;
+  $('nsProfileText').textContent = 'Controllo il tipo di rete…';
+  const list = await K.netProfiles();
+  if (!list) { $('nsProfileText').textContent = 'Non riesco a leggere il tipo di rete. Controlla a mano: Impostazioni → Rete e Internet → la tua connessione → Tipo di profilo di rete: Privata.'; $('nsOpenNet').hidden = false; return; }
+  if (!list.length) { $('nsProfileText').textContent = 'Controlla in Impostazioni → Rete e Internet che la rete di casa sia impostata come "Privata".'; return; }
+  const pub = list.filter(x => x.category === 'Public');
+  if (pub.length) {
+    box.classList.add('bad');
+    $('nsProfileText').textContent = `La rete "${pub.map(x => x.name).join('", "')}" è impostata come PUBBLICA: Windows blocca i telefoni. Aprila nelle impostazioni e scegli "Privata" come tipo di profilo di rete. In alternativa, al punto 3 sblocca anche le reti pubbliche.`;
+    $('nsOpenNet').hidden = false;
+  } else {
+    box.classList.add('ok');
+    $('nsProfileText').textContent = 'La rete è impostata come privata: va bene.';
+  }
+  G_netPublic = pub.length > 0;
+}
+let G_netPublic = false;
+function closeNetHelp() { $('netHelp').hidden = true; requestAnimationFrame(() => $('netHelpBtn').focus()); }
+$('netHelpBtn').addEventListener('click', openNetHelp);
+$('nsClose').addEventListener('click', closeNetHelp);
+$('nsOpenNet').addEventListener('click', () => K.netSettings());
+$('nsFirewall').addEventListener('click', async () => {
+  $('nsFwResult').textContent = 'Conferma nella finestra di Windows…';
+  const r = await K.netFirewall(G_netPublic);
+  $('nsFwResult').textContent = r === 'ok' ? 'Fatto: ora riprova dal telefono.' : r === 'annullato' ? 'Annullato.' : r === 'non-windows' ? 'Serve solo su Windows.' : 'Non ci sono riuscito: prova dalle impostazioni del firewall.';
+});
+
+/* ================= MICROFONI DEL PC ================= */
+const pcMics = new Map();   // deviceId -> { ctx, an, buf, stream, last }
+async function openMic(deviceId) {
+  if (pcMics.has(deviceId)) return pcMics.get(deviceId);
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: {
+    deviceId: deviceId && deviceId !== 'default' ? { exact: deviceId } : undefined,
+    echoCancellation: true, noiseSuppression: false, autoGainControl: false } });
+  const ctx = new AudioContext();
+  const an = ctx.createAnalyser(); an.fftSize = 2048;
+  ctx.createMediaStreamSource(stream).connect(an);
+  const m = { ctx, an, buf: new Float32Array(an.fftSize), stream, frame: -1, last: { p: null, r: 0 } };
+  pcMics.set(deviceId, m);
+  return m;
+}
+function closeMics() {
+  for (const m of pcMics.values()) { m.stream.getTracks().forEach(t => t.stop()); m.ctx.close(); }
+  pcMics.clear();
+}
+let frameNo = 0;
+function micPitch(m) {
+  if (m.frame !== frameNo) {
+    m.an.getFloatTimeDomainData(m.buf);
+    m.last = Engine.detect(m.buf, m.ctx.sampleRate);
+    m.frame = frameNo;
+  }
+  return m.last;
+}
+async function micDevices() {
+  try { return (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput'); }
+  catch { return []; }
+}
+
+/* ================= LIBRERIA ================= */
+let filter = 'all', query = '', shown = [];
+async function scanLibrary() {
+  if (!settings.folders.length) { renderLibrary(); return; }
+  $('scanning').hidden = false; $('grid').hidden = true; $('libEmpty').hidden = true; $('scanN').textContent = '';
+  try { library = await K.scan(settings.folders); }
+  catch (err) { toast('Errore nella lettura delle cartelle: ' + err.message); }
+  $('scanning').hidden = true;
+  renderLibrary(); publishLibrary();
+  toast(library.songs.length + ' canzoni trovate');
+}
+K.on('scan-progress', n => { $('scanN').textContent = n + ' file controllati'; });
+
+function filtered() {
+  const q = query.trim().toLowerCase();
+  let list = library.songs.filter(s => {
+    if (filter === 'instr' && !s.instrumental) return false;
+    if (filter === 'duet' && !s.duet) return false;
+    if (filter === 'video' && !s.video) return false;
+    return !q || (s.title + ' ' + s.artist).toLowerCase().includes(q);
+  });
+  const sort = $('sort').value;
+  const coll = new Intl.Collator('it', { sensitivity: 'base' });
+  if (sort === 'title') list.sort((a, b) => coll.compare(a.title, b.title));
+  else if (sort === 'new') list.sort((a, b) => b.added - a.added);
+  else list.sort((a, b) => coll.compare(a.artist, b.artist) || coll.compare(a.title, b.title));
+  return list;
+}
+function renderLibrary() {
+  const has = library.songs.length > 0;
+  $('libEmpty').hidden = has || !$('scanning').hidden;
+  $('grid').hidden = !has;
+  if (!has) return;
+  shown = filtered();
+  $('libCount').textContent = shown.length === library.songs.length ? `(${shown.length})` : `(${shown.length} di ${library.songs.length})`;
+  const grid = $('grid'); grid.textContent = '';
+  const frag = document.createDocumentFragment();
+  shown.forEach((s, i) => {
+    const b = el('button', 'card'); b.dataset.i = i;
+    const art = el('span', 'art');
+    if (s.url.cover) { const img = el('img'); img.loading = 'lazy'; img.alt = ''; img.src = s.url.cover; img.onerror = () => { img.remove(); art.append(el('span', 'ini', initials(s))); }; art.append(img); }
+    else art.append(el('span', 'ini', initials(s)));
+    const tags = el('span', 'tags');
+    if (s.duet) tags.append(el('span', 'chip', 'Duetto'));
+    if (s.instrumental) tags.append(el('span', 'chip', 'Senza voce'));
+    b.append(art, tags, el('span', 't', s.title), el('span', 'a', s.artist));
+    frag.append(b);
+  });
+  grid.append(frag);
+  if (!shown.length) grid.append(el('p', 'muted', 'Nessuna canzone corrisponde alla ricerca.'));
+}
+const initials = s => (s.title || '?').split(/\s+/).slice(0, 2).map(w => w[0] || '').join('').toUpperCase();
+$('grid').addEventListener('click', e => { const c = e.target.closest('.card'); if (c) openSheet(shown[+c.dataset.i]); });
+$('grid').addEventListener('focusin', e => { const c = e.target.closest('.card'); if (c) schedulePreview(shown[+c.dataset.i]); });
+$('grid').addEventListener('mouseover', e => { const c = e.target.closest('.card'); if (c) schedulePreview(shown[+c.dataset.i]); });
+$('search').addEventListener('input', e => { query = e.target.value; renderLibrary(); });
+$('sort').addEventListener('change', renderLibrary);
+$('filters').addEventListener('click', e => {
+  const c = e.target.closest('[data-f]'); if (!c) return;
+  filter = c.dataset.f;
+  for (const x of $('filters').children) x.classList.toggle('on', x === c);
+  renderLibrary();
+});
+$('randomBtn').addEventListener('click', () => { if (shown.length) openSheet(shown[Math.floor(Math.random() * shown.length)]); });
+async function addFolder() {
+  const f = await K.pickFolder(); if (!f) return;
+  if (!settings.folders.includes(f)) settings.folders.push(f);
+  await saveSettings(); renderSettings(); await scanLibrary();
+}
+$('pickFirst').addEventListener('click', addFolder);
+
+// anteprima audio quando ti fermi su una copertina
+const preview = new Audio(); preview.volume = 0;
+let previewT = 0, previewFor = null, fadeT = 0;
+function schedulePreview(s) {
+  if (previewFor === s) return;
+  clearTimeout(previewT);
+  previewT = setTimeout(() => startPreview(s), 650);
+}
+let previewToken = 0;
+function startPreview(s) {
+  if (current === 'sing') return;
+  previewFor = s;
+  clearInterval(fadeT);
+  const token = ++previewToken;
+  preview.src = s.url.instrumental || s.url.audio;
+  preview.onloadedmetadata = () => {
+    if (token !== previewToken || current === 'sing') return;
+    preview.currentTime = s.preview != null ? s.preview : (preview.duration || 120) * 0.3;
+    preview.volume = 0; preview.play().catch(() => {});
+    fadeT = setInterval(() => { preview.volume = Math.min(0.7, preview.volume + 0.05); if (preview.volume >= 0.7) clearInterval(fadeT); }, 60);
+  };
+}
+function stopPreview() { clearTimeout(previewT); clearInterval(fadeT); previewToken++; preview.pause(); preview.onloadedmetadata = null; previewFor = null; }
+
+/* ================= SCHEDA CANZONE E SCELTA GIOCATORI ================= */
+let sheetSong = null, slots = [];
+let devices = [];
+async function openSheet(s, opts = {}) {
+  sheetSong = s;
+  $('shCover').src = s.url.cover || ''; $('shCover').style.visibility = s.url.cover ? 'visible' : 'hidden';
+  $('shTitle').textContent = s.title; $('shArtist').textContent = s.artist;
+  const b = $('shBadges'); b.textContent = '';
+  for (const [on, label] of [[s.duet, 'Duetto'], [s.instrumental, 'Base senza voce'], [s.video, 'Video'], [s.year, s.year], [s.language, s.language]])
+    if (on) b.append(el('span', 'chip', label));
+  if (!s.instrumental) b.append(el('span', 'chip', 'Voce originale'));
+  const rec = $('shRecords'); rec.textContent = '';
+  const list = scores[s.id] || [];
+  if (!list.length) rec.append(el('li', 'muted', 'Ancora nessuno. Il primo record è tuo!'));
+  for (const r of list.slice(0, 8)) { const li = el('li', null, r.name + ' '); li.append(el('span', null, r.score.toLocaleString('it-IT'))); rec.append(li); }
+  $('shGuideRow').hidden = !s.instrumental;
+  $('shQueue').hidden = !!s.isTest;
+  $('shGuide').value = settings.guide; $('shGuideV').textContent = settings.guide + '%';
+  devices = await micDevices();
+  buildSlots();
+  if (opts.phoneId && phones.some(p => p.id === opts.phoneId)) { slots[0].src = 'tel:' + opts.phoneId; slots[0].name = opts.name || slots[0].name; renderSlots(); }
+  $('sheet').hidden = false;
+  requestAnimationFrame(() => $('shGo').focus());
+  if (previewFor !== s) startPreview(s);
+}
+function closeSheet() { stopPreview(); $('sheet').hidden = true; const c = document.querySelector(`.card[data-i="${shown.indexOf(sheetSong)}"]`); if (c) c.focus(); }
+$('shClose').addEventListener('click', closeSheet);
+$('shGuide').addEventListener('input', e => { $('shGuideV').textContent = e.target.value + '%'; });
+
+function sources() {
+  const out = phones.map(p => ({ key: 'tel:' + p.id, label: '📱 ' + p.name, name: p.name, kind: 'phone', id: p.id }));
+  const mics = devices.length ? devices : [{ deviceId: 'default', label: '' }];
+  mics.forEach((d, i) => out.push({ key: 'pc:' + d.deviceId, label: 'Microfono PC' + (d.label ? ' – ' + d.label.replace(/\s*\(.*?\)\s*$/, '') : (i ? ' ' + (i + 1) : '')), kind: 'pc', id: d.deviceId }));
+  return out;
+}
+function buildSlots() {
+  const srcs = sources();
+  const n = Math.max(1, Math.min(4, settings.players || 1));
+  slots = [];
+  for (let i = 0; i < n; i++) {
+    const src = srcs[i] || srcs.find(x => x.kind === 'pc' && (x.id === settings.pcMic)) || srcs[srcs.length - 1];
+    slots.push({ src: src.key, name: src.kind === 'phone' ? src.name : 'Giocatore ' + (i + 1), part: i % 2 });
+  }
+  renderSlots();
+}
+function renderSlots() {
+  const srcs = sources();
+  const cnt = $('shCount'); cnt.textContent = '';
+  for (let n = 1; n <= 4; n++) {
+    const c = el('button', 'chip nav' + (n === slots.length ? ' on' : ''), n === 1 ? '1 giocatore' : n + ' giocatori');
+    c.addEventListener('click', () => { settings.players = n; saveSettings(); const old = slots; buildSlots(); old.forEach((o, i) => { if (slots[i]) Object.assign(slots[i], o); }); renderSlots(); });
+    cnt.append(c);
+  }
+  const box = $('shSlots'); box.textContent = '';
+  slots.forEach((sl, i) => {
+    const row = el('div', 'slot'); row.style.color = COLORS[i];
+    const name = el('input'); name.type = 'text'; name.className = 'nav'; name.value = sl.name; name.maxLength = 18; name.setAttribute('aria-label', 'Nome giocatore ' + (i + 1));
+    name.addEventListener('input', () => { sl.name = name.value; });
+    const sel = el('select'); sel.className = 'nav'; sel.setAttribute('aria-label', 'Microfono giocatore ' + (i + 1));
+    for (const s of srcs) { const o = el('option', null, s.label); o.value = s.key; sel.append(o); }
+    if (!srcs.some(s => s.key === sl.src)) sl.src = srcs[srcs.length - 1].key;
+    sel.value = sl.src;
+    sel.addEventListener('change', () => { sl.src = sel.value; const s = srcs.find(x => x.key === sel.value); if (s && s.kind === 'phone') { sl.name = s.name; name.value = s.name; } });
+    row.append(el('span', 'dot'), name, sel);
+    if (sheetSong && sheetSong.duet) {
+      const part = el('select'); part.className = 'nav'; part.setAttribute('aria-label', 'Parte del duetto');
+      for (const [v, t] of [[0, 'Parte 1'], [1, 'Parte 2']]) { const o = el('option', null, t); o.value = v; part.append(o); }
+      part.value = sl.part; part.addEventListener('change', () => { sl.part = +part.value; });
+      row.append(part);
+    } else row.append(el('span'));
+    box.append(row);
+  });
+}
+$('shGo').addEventListener('click', () => startSong(sheetSong, slots.map(s => ({ ...s })), +$('shGuide').value));
+
+/* ================= MODIFICA DEI DATI DELLA CANZONE ================= */
+let editCover = null;   // null = invariata, '' = togli, percorso = nuova immagine
+function openEdit() {
+  const s = sheetSong; if (!s || s.isTest) return;
+  $('eTitle').value = s.title || ''; $('eArtist').value = s.artist || '';
+  $('eYear').value = s.year || ''; $('eLang').value = s.language || ''; $('eGenre').value = s.genre || '';
+  editCover = null; showEditCover(s.url.cover);
+  $('edit').hidden = false; requestAnimationFrame(() => $('eTitle').focus());
+}
+function showEditCover(url) {
+  const img = $('eCover');
+  if (url) { img.src = url; img.hidden = false; $('eDropText').hidden = true; }
+  else { img.removeAttribute('src'); img.hidden = true; $('eDropText').hidden = false; }
+}
+const fileUrl = p => 'file:///' + p.replace(/\\/g, '/').replace(/^\/+/, '').split('/').map((seg, i) => i === 0 && /^[A-Za-z]:$/.test(seg) ? seg : encodeURIComponent(seg)).join('/');
+function setEditCover(p) {
+  if (!p || !/\.(jpe?g|png|webp)$/i.test(p)) { toast('Serve un\'immagine JPG, PNG o WEBP.'); return; }
+  editCover = p; showEditCover(fileUrl(p));
+}
+function closeEdit() { $('edit').hidden = true; requestAnimationFrame(() => $('shEdit').focus()); }
+$('shEdit').addEventListener('click', openEdit);
+$('eCancel').addEventListener('click', closeEdit);
+$('ePick').addEventListener('click', async () => { const p = await K.pickImage(); if (p) setEditCover(p); });
+$('eNoCover').addEventListener('click', () => { editCover = ''; showEditCover(null); });
+$('eSearch').addEventListener('click', () => {
+  const q = `${$('eArtist').value} ${$('eTitle').value} cover`.trim();
+  K.openUrl('https://www.google.com/search?tbm=isch&q=' + encodeURIComponent(q));
+  toast('Salva l\'immagine che ti piace, poi trascinala qui o usa "Scegli immagine…".', 7000);
+});
+const drop = $('eDrop');
+drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+drop.addEventListener('drop', e => {
+  e.preventDefault(); e.stopPropagation(); drop.classList.remove('over');
+  const f = e.dataTransfer.files[0];
+  const p = f && K.pathForFile(f);
+  if (p) setEditCover(p); else toast('Trascina un file immagine salvato sul PC.');
+});
+$('eYear').addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, ''); });
+$('eSave').addEventListener('click', async () => {
+  const s = sheetSong;
+  const fields = { title: $('eTitle').value.trim(), artist: $('eArtist').value.trim(), year: $('eYear').value.trim(), language: $('eLang').value.trim(), genre: $('eGenre').value.trim() };
+  if (!fields.title) { toast('Il titolo non può essere vuoto.'); $('eTitle').focus(); return; }
+  try {
+    const upd = await K.saveSong(s.txt, fields, editCover);
+    if (!upd) { toast('Salvato, ma non riesco a rileggere la canzone: premi "Aggiorna libreria".'); closeEdit(); return; }
+    // la copertina può avere lo stesso nome di prima: forzo il ricaricamento dell'immagine
+    if (upd.url.cover) upd.url.cover += '?v=' + Date.now();
+    const k = library.songs.findIndex(x => x.id === s.id);
+    if (k >= 0) library.songs[k] = upd;
+    $('edit').hidden = true;
+    renderLibrary(); publishLibrary();
+    await openSheet(upd);
+    toast('Salvato.');
+  } catch (err) { toast('Non sono riuscito a salvare: ' + (err && err.message || err), 7000); }
+});
+
+/* ================= CODA DELLE CANZONI (anche dai telefoni) ================= */
+var queue = [];            // { entry, id, title, artist, by, phoneId }
+var entrySeq = 1;
+function publishLibrary() {
+  const songs = library.songs.map((s, i) => ({ i, t: s.title, a: s.artist, d: s.duet ? 1 : 0, v: s.instrumental ? 1 : 0, c: s.cover ? 1 : 0 }));
+  const coll = new Intl.Collator('it', { sensitivity: 'base' });
+  songs.sort((x, y) => coll.compare(x.a, y.a) || coll.compare(x.t, y.t));
+  K.phoneLibrary(songs, library.songs.map(s => s.cover || null));
+}
+function publishQueue() {
+  K.phoneQueue(queue.map(q => ({ entry: q.entry, title: q.title, artist: q.artist, by: q.by, phone: q.phoneId })));
+  renderQueue();
+}
+function enqueue(song, by, phoneId) {
+  if (!song) return false;
+  if (phoneId && queue.filter(q => q.phoneId === phoneId).length >= 5) return false;
+  queue.push({ entry: 'q' + entrySeq++, id: song.id, title: song.title, artist: song.artist, by, phoneId });
+  publishQueue();
+  return true;
+}
+K.on('phone-queue', d => {
+  if (d.action === 'enqueue') {
+    const song = library.songs[d.song];
+    if (!song) return;
+    if (enqueue(song, d.name, d.id)) toast(`${d.name} ha messo in coda «${song.title}»`);
+    else K.sendPhone(d.id, { t: 'note', text: 'Hai già 5 canzoni in coda: aspetta il tuo turno!' });
+  } else if (d.action === 'unqueue') {
+    const k = queue.findIndex(q => q.entry === d.entry && q.phoneId === d.id);
+    if (k >= 0) { queue.splice(k, 1); publishQueue(); }
+  }
+});
+function renderQueue() {
+  if (!Array.isArray(queue)) return;
+  const box = $('queueBox');
+  box.hidden = !queue.length || !(current === 'home' || current === 'library');
+  box.classList.toggle('onhome', current === 'home');
+  const maxShow = current === 'home' ? 3 : 5;
+  $('qCount').textContent = queue.length;
+  const ol = $('qList'); ol.textContent = '';
+  queue.slice(0, maxShow).forEach(q => {
+    const li = el('li'); li.append(el('b', null, q.title));
+    li.append(el('span', null, (q.artist ? q.artist + ' · ' : '') + 'da ' + q.by));
+    ol.append(li);
+  });
+  if (queue.length > maxShow) ol.append(el('li', 'more', `e altre ${queue.length - maxShow}…`));
+  const nx = $('rNext');
+  if (nx) { nx.hidden = !queue.length; if (queue.length) nx.textContent = `Prossima: ${queue[0].title}`; }
+}
+function playNext() {
+  const q = queue.shift(); publishQueue();
+  if (!q) return;
+  const song = library.songs.find(s => s.id === q.id);
+  if (G) quitSong();
+  if (!song) { toast(`«${q.title}» non è più nella libreria.`); return; }
+  if (current !== 'library') show('library');
+  openSheet(song, { phoneId: q.phoneId, name: q.by });
+}
+$('qNext').addEventListener('click', playNext);
+$('qClear').addEventListener('click', () => { queue = []; publishQueue(); });
+$('rNext').addEventListener('click', playNext);
+$('shQueue').addEventListener('click', () => { if (enqueue(sheetSong, 'PC')) { toast(`«${sheetSong.title}» in coda`); closeSheet(); } });
+
+/* ================= AGGIORNAMENTI ================= */
+let upd = { state: 'off' }, updToasted = false;
+function renderUpdate() {
+  $('appVer').textContent = upd.current ? 'versione ' + upd.current : '';
+  const T = {
+    off: 'Gli aggiornamenti automatici non sono attivi in questa copia del programma.',
+    idle: 'Gli aggiornamenti si controllano da soli all\'avvio.',
+    checking: 'Sto controllando se c\'è una versione nuova…',
+    latest: 'Hai già l\'ultima versione.',
+    downloading: `Scarico la versione ${upd.version || 'nuova'}… ${upd.percent || 0}%`,
+    ready: `La versione ${upd.version} è pronta: si installa da sola quando chiudi il programma, oppure subito con "Riavvia e aggiorna".`,
+    error: 'Non riesco a controllare gli aggiornamenti adesso (forse manca internet). Riprovo più tardi.',
+  };
+  $('updText').textContent = T[upd.state] || '';
+  $('updCheck').hidden = upd.state === 'off' || upd.state === 'ready';
+  $('updInstall').hidden = upd.state !== 'ready';
+}
+K.updateGet().then(u => { upd = u; renderUpdate(); });
+K.on('update', u => {
+  upd = { ...upd, ...u }; renderUpdate();
+  if (u.state === 'ready' && !updToasted) { updToasted = true; toast(`Nuova versione ${u.version} pronta: si installa quando chiudi il programma.`); }
+});
+$('updCheck').addEventListener('click', () => K.updateCheck());
+$('updInstall').addEventListener('click', () => { if (!G) K.updateInstall(); });
+
+/* ================= CANTO ================= */
+/* ================= MOTORE AUDIO =================
+   Base, voce guida e canzone originale vengono caricate in memoria e suonate insieme con un unico
+   orologio: restano allineate al campione anche dopo pause, riprese e cambi di volume. */
+let AC = null;
+const audioCtx = () => AC || (AC = new AudioContext({ latencyHint: 'interactive' }));
+const bufCache = new Map();    // percorso -> AudioBuffer (le ultime canzoni, per ricantarle subito)
+async function loadBuffer(src) {
+  if (src instanceof AudioBuffer) return src;
+  if (bufCache.has(src)) return bufCache.get(src);
+  const bytes = src.startsWith('blob:') ? await (await fetch(src)).arrayBuffer() : await K.readFile(src);
+  const ab = bytes instanceof ArrayBuffer ? bytes : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  const buf = await audioCtx().decodeAudioData(ab);
+  bufCache.set(src, buf);
+  while (bufCache.size > 4) bufCache.delete(bufCache.keys().next().value);
+  return buf;
+}
+class StemPlayer {
+  constructor() {
+    this.ctx = audioCtx(); this.buffers = {}; this.gains = {}; this.srcs = [];
+    this._paused = true; this.offset = 0; this.startCtx = 0; this.duration = 0; this.onended = null;
+    this.out = this.ctx.createGain(); this.out.connect(this.ctx.destination);
+  }
+  add(name, buffer, volume = 1) {
+    this.buffers[name] = buffer;
+    const g = this.ctx.createGain(); g.gain.value = volume; g.connect(this.out);
+    this.gains[name] = g; this.duration = Math.max(this.duration, buffer.duration);
+  }
+  setVolume(name, v) { const g = this.gains[name]; if (g) g.gain.setTargetAtTime(v, this.ctx.currentTime, 0.03); }
+  // tempo del campione che sta uscendo adesso dalla scheda audio (non quello appena calcolato)
+  now() {
+    const ts = this.ctx.getOutputTimestamp ? this.ctx.getOutputTimestamp() : null;
+    if (ts && ts.contextTime > 0 && ts.performanceTime > 0) return ts.contextTime + (performance.now() - ts.performanceTime) / 1000;
+    return this.ctx.currentTime - (this.ctx.outputLatency || this.ctx.baseLatency || 0);
+  }
+  get paused() { return this._paused; }
+  get currentTime() { return this._paused ? this.offset : Math.max(0, Math.min(this.duration, this.now() - this.startCtx)); }
+  set currentTime(t) { const was = !this._paused; if (was) this._stop(); this.offset = Math.max(0, Math.min(t, this.duration)); if (was) this._start(); }
+  async play() {
+    if (this.ctx.state === 'suspended') await this.ctx.resume();
+    if (!this._paused) return;
+    if (this.offset >= this.duration - 0.05) this.offset = 0;
+    this._start();
+  }
+  pause() { if (this._paused) return; this.offset = this.currentTime; this._stop(); }
+  _start() {
+    const when = this.ctx.currentTime + 0.06;              // tutte le tracce partono nello stesso istante
+    this.startCtx = when - this.offset;
+    let longest = null;
+    this.srcs = Object.entries(this.buffers).map(([n, b]) => {
+      const sc = this.ctx.createBufferSource(); sc.buffer = b; sc.connect(this.gains[n]);
+      if (this.offset < b.duration) sc.start(when, this.offset);
+      if (!longest || b.duration > longest.buffer.duration) longest = sc;
+      return sc;
+    });
+    this._paused = false;
+    if (longest) longest.onended = () => { if (!this._paused && this.srcs.includes(longest)) { this._stop(); this.offset = this.duration; this.onended && this.onended(); } };
+  }
+  _stop() {
+    this._paused = true;
+    for (const sc of this.srcs) { sc.onended = null; try { sc.stop(); } catch {} sc.disconnect(); }
+    this.srcs = [];
+  }
+  dispose() { this._stop(); this.out.disconnect(); this.buffers = {}; }
+}
+
+let G = null;   // partita in corso
+const canvas = $('lanes'), cx = canvas.getContext('2d');
+
+async function startSong(song, slotList, guide) {
+  stopPreview();
+  let S;
+  try { S = Engine.parse(song.text || await K.songText(song.txt)); }
+  catch (err) { toast('Questa canzone non si apre: ' + err.message); return; }
+  const players = [];
+  for (const [i, sl] of slotList.entries()) {
+    const kind = sl.src.startsWith('tel:') ? 'phone' : 'pc', id = sl.src.slice(sl.src.indexOf(':') + 1);
+    let mic = null;
+    if (kind === 'pc') {
+      try { mic = await openMic(id); }
+      catch { toast('Non riesco ad aprire il microfono del PC: controlla che sia collegato.'); }
+    }
+    const track = S.tracks[Math.min(sl.part || 0, S.tracks.length - 1)];
+    players.push({ i, name: sl.name || 'Giocatore ' + (i + 1), color: COLORS[i], kind, id, mic, track,
+      scorer: new Engine.Scorer(track, settings.tol), particles: [], lastPitch: null, diag: [], stab: new Engine.Stabilizer(), lastSeen: 0,
+      lineIdx: 0, combo: 0, best: 0, flash: 0, flashColor: COLORS[i], perfect: 0, golds: 0 });
+    if (kind === 'phone') arrivals.set(id, []);
+  }
+  $('sheet').hidden = true;
+
+  // audio: base senza voce + voce guida, se ci sono, tutte sullo stesso orologio
+  const g = guide / 100;
+  const player = new StemPlayer();
+  let mode = 'orig';
+  const loading = setTimeout(() => toast('Carico la canzone…', 8000), 300);
+  try {
+    if (song.buffer) player.add('base', song.buffer);
+    else if (song.instrumental && song.vocals) {
+      player.add('base', await loadBuffer(song.instrumental)); player.add('voice', await loadBuffer(song.vocals), 0); mode = 'stems';
+    } else if (song.instrumental) {
+      player.add('base', await loadBuffer(song.instrumental)); player.add('orig', await loadBuffer(song.audio), 0); mode = 'mix';
+    } else player.add('base', await loadBuffer(song.audio));
+  } catch (err) {
+    clearTimeout(loading); player.dispose(); closeMics();
+    toast('Non riesco a leggere l\'audio di questa canzone (' + (err && err.message || err) + ').', 7000);
+    return;
+  }
+  clearTimeout(loading); $('toast').hidden = true;
+  const master = player;
+  G = { song, S, players, master, mode, guide: g, ended: false, startAt: S.start || 0, shownLines: {} };
+  applyGuide();
+  player.onended = finishSong;
+
+  // grafica
+  $('sTitle').textContent = S.title; $('sArtist').textContent = S.artist;
+  $('sCover').src = song.url.cover || ''; $('sCover').hidden = !song.url.cover;
+  $('singBg').style.backgroundImage = song.url.cover ? `url("${song.url.cover}")` : 'none';
+  const vid = $('vid');
+  const useVideo = !!(settings.video && song.url.video);
+  const noVideo = () => { vid.hidden = true; $('singBg').hidden = false; $('sing').classList.remove('has-video'); G && (G.hasVideo = false); };
+  if (useVideo) { vid.onerror = noVideo; vid.src = song.url.video; vid.load(); vid.hidden = false; }
+  else { vid.removeAttribute('src'); vid.hidden = true; }
+  // con il video, la copertina sfocata non deve coprirlo
+  $('singBg').hidden = useVideo;
+  $('sing').classList.toggle('has-video', useVideo);
+  G.hasVideo = useVideo;
+  buildLaneLabels();
+  show('sing');
+  $('lyrics').textContent = ''; delete $('lyrics').dataset.key; $('countdown').textContent = '';
+  try {
+    if (G.startAt) master.currentTime = G.startAt;
+    await master.play();
+  } catch { toast('Non riesco a far partire l\'audio di questa canzone.'); }
+}
+function applyGuide() {
+  if (!G) return;
+  if (G.mode === 'stems') { G.master.setVolume('base', 1); G.master.setVolume('voice', G.guide); }
+  else if (G.mode === 'mix') { G.master.setVolume('base', 1 - G.guide); G.master.setVolume('orig', G.guide); }
+}
+// tempo della canzone in millisecondi: lo dà il motore audio, preciso al campione
+function songTime() { return G.master.currentTime * 1000; }
+
+function pause() {
+  if (!G || G.ended) return;
+  G.master.pause(); $('vid').pause();
+  $('pGuideRow').hidden = G.mode === 'orig';
+  $('pGuide').value = Math.round(G.guide * 100); $('pGuideV').textContent = Math.round(G.guide * 100) + '%';
+  $('pause').hidden = false; requestAnimationFrame(() => $('pResume').focus());
+}
+function resume() {
+  $('pause').hidden = true;
+  if (!G) return;
+  G.master.play().catch(() => {});
+}
+function restart() {
+  if (!G) return;
+  $('pause').hidden = true; $('results').hidden = true; $('diag').hidden = true;
+  G.ended = false;
+  G.master.currentTime = G.startAt;
+  for (const p of G.players) { p.scorer = new Engine.Scorer(p.track, settings.tol); p.particles = []; p.diag = []; p.view = null; p.stab.reset(); p.lineIdx = 0; p.combo = 0; p.best = 0; p.perfect = 0; p.golds = 0; if (p.kind === 'phone') arrivals.set(p.id, []); }
+  G.shownLines = {}; delete $('lyrics').dataset.key;
+  G.master.play().catch(() => {});
+}
+function quitSong() {
+  $('pause').hidden = true; $('results').hidden = true; $('diag').hidden = true;
+  const wasTest = G && G.song.isTest;
+  if (G) {
+    G.master.onended = null; G.master.dispose();
+  }
+  const v = $('vid'); v.pause(); v.removeAttribute('src'); v.load(); v.hidden = true;
+  $('lyrics').textContent = ''; delete $('lyrics').dataset.key;
+  G = null; closeMics();
+  show(wasTest ? 'settings' : 'library');
+}
+$('pResume').addEventListener('click', resume);
+$('pRestart').addEventListener('click', restart);
+$('pQuit').addEventListener('click', quitSong);
+$('pGuide').addEventListener('input', e => { G.guide = +e.target.value / 100; $('pGuideV').textContent = e.target.value + '%'; applyGuide(); });
+
+// ----- disposizione delle corsie -----
+function laneRects() {
+  const W = canvas.clientWidth, H = canvas.clientHeight, n = G.players.length;
+  const gap = 12;
+  if (n <= 2) return G.players.map((p, i) => ({ x: 0, y: i * (H + gap) / n, w: W, h: (H + gap) / n - gap }));
+  return G.players.map((p, i) => ({ x: (i % 2) * (W + gap) / 2, y: Math.floor(i / 2) * (H + gap) / 2, w: (W + gap) / 2 - gap, h: (H + gap) / 2 - gap }));
+}
+function buildLaneLabels() {
+  const box = $('laneLabels'); box.textContent = '';
+  for (const p of G.players) {
+    const l = el('div', 'lane-label'); l.style.color = p.color;
+    l.append(el('span', 'dot'), el('span', 'nm', p.name));
+    const s = el('div', 'lane-score', '0'); s.style.color = p.color;
+    const c = el('div', 'lane-combo'); c.style.color = p.color;
+    box.append(l, s, c);
+    p.ui = { label: l, score: s, combo: c };
+  }
+}
+function placeLabels(rects) {
+  G.players.forEach((p, i) => {
+    const r = rects[i];
+    Object.assign(p.ui.label.style, { left: r.x + 14 + 'px', top: r.y + 10 + 'px' });
+    Object.assign(p.ui.score.style, { right: (canvas.clientWidth - r.x - r.w + 16) + 'px', top: r.y + 6 + 'px' });
+    Object.assign(p.ui.combo.style, { right: (canvas.clientWidth - r.x - r.w + 18) + 'px', top: r.y + 6 + parseFloat(getComputedStyle(p.ui.score).fontSize) * 1.25 + 'px' });
+  });
+}
+
+// ----- disegno -----
+function rr(x, y, w, h, r) { r = Math.min(r, w / 2, h / 2); cx.beginPath(); cx.roundRect(x, y, w, h, r); }
+function lineFor(track, t) {
+  const L = track.lines;
+  for (let i = 0; i < L.length; i++) if (t < L[i].t1 + 350) return L[i];
+  return null;
+}
+function drawLane(p, r, now) {
+  const t = now;
+  const L = lineFor(p.track, t);
+  // fondo della corsia
+  rr(r.x, r.y, r.w, r.h, 18);
+  cx.fillStyle = G.hasVideo ? 'rgba(10, 3, 24, 0.38)' : 'rgba(10, 3, 24, 0.55)'; cx.fill();
+  cx.strokeStyle = 'rgba(190,150,255,0.16)'; cx.lineWidth = 1; cx.stroke();
+  if (!L) return;
+  const top = r.y + Math.max(44, r.h * 0.16), bot = r.y + r.h - 14, padX = 20;
+  const span = L.b1 - L.b0, pad = Math.max(2, span * 0.04);
+  const x0 = L.b0 - pad, x1 = L.b1 + pad;
+  const X = b => r.x + padX + (b - x0) / (x1 - x0) * (r.w - 2 * padX);
+  let lo = L.lo, hi = L.hi;
+  if (hi - lo < 10) { const m = (hi + lo) / 2; lo = Math.floor(m - 5); hi = Math.ceil(m + 5); }
+  lo -= 1; hi += 1;
+  const Y = q => top + (hi - q) / (hi - lo) * (bot - top);
+  const lane = (bot - top) / (hi - lo);
+  cx.lineWidth = 1;
+  for (let q = Math.ceil(lo); q <= hi; q++) {
+    cx.strokeStyle = (((q % 12) + 12) % 12) === 0 ? 'rgba(255,255,255,0.09)' : 'rgba(255,255,255,0.035)';
+    const y = Math.round(Y(q)) + .5; cx.beginPath(); cx.moveTo(r.x + 8, y); cx.lineTo(r.x + r.w - 8, y); cx.stroke();
+  }
+  const bh = Math.max(8, Math.min(30, lane * 0.85));
+  const te = (t - latencyOf(p) - G.S.gap) / G.S.bm;
+  for (const n of L.notes) {
+    const xa = X(n.b0), xb = X(n.b1) - 3, y = Y(n.pitch) - bh / 2, w = Math.max(bh, xb - xa);
+    const gold = n.w === 2, free = n.type === 'F';
+    const col = gold ? '#ffd84a' : p.color;
+    rr(xa, y, w, bh, bh / 2);
+    if (G.hasVideo) { cx.fillStyle = 'rgba(8, 3, 18, 0.62)'; cx.fill(); }
+    cx.fillStyle = free ? 'rgba(255,255,255,0.06)' : hexA(col, 0.16); cx.fill();
+    cx.lineWidth = 2.5; cx.strokeStyle = free ? 'rgba(255,255,255,0.35)' : hexA(col, 0.85); cx.stroke();
+    const ratio = p.scorer.ratio(n);
+    if (p.scorer.tot.get(n)) {
+      const we = Math.min(w, Math.min(xb, X(te)) - xa);
+      if (we > 2) {
+        cx.save();
+        cx.shadowColor = col; cx.shadowBlur = 8 + 22 * ratio;
+        rr(xa, y, Math.max(bh, we), bh, bh / 2);
+        cx.fillStyle = hexA(col, 0.25 + 0.75 * ratio); cx.fill();
+        cx.restore();
+      }
+    }
+  }
+  // traccia della voce
+  const tr = p.scorer.trail;
+  drawVoice(p, tm => X((tm - G.S.gap) / G.S.bm), Y, lo, hi, L.t0 - 300, X(x1), r.x);
+  // indicatore della tua voce in questo momento
+  const nb = (t - G.S.gap) / G.S.bm, xh = X(nb);
+  if (xh > r.x && xh < r.x + r.w) {
+    const grd = cx.createLinearGradient(0, top, 0, bot);
+    grd.addColorStop(0, 'rgba(255,255,255,0)'); grd.addColorStop(.5, 'rgba(255,255,255,.55)'); grd.addColorStop(1, 'rgba(255,255,255,0)');
+    cx.fillStyle = grd; cx.fillRect(xh - 1, top, 2, bot - top);
+  }
+  if (p.lastPitch != null && tr.length) {
+    const last = tr[tr.length - 1];
+    if (t - latencyOf(p) - last.t < 120) {
+      const b = (last.t - G.S.gap) / G.S.bm, x = X(b), y = Y(Math.max(lo, Math.min(hi, last.p)));
+      voiceHead(p, x, y);
+    }
+  }
+  // scintille
+  for (const s of p.particles) {
+    cx.globalAlpha = Math.max(0, s.life); cx.fillStyle = s.c;
+    cx.beginPath(); cx.arc(s.x, s.y, s.s, 0, 7); cx.fill();
+  }
+  cx.globalAlpha = 1;
+}
+// Spartito scorrevole: le note arrivano da destra e si cantano quando toccano la linea luminosa
+const SPAN = 7000, PLAY = 0.24;
+function drawLaneScroll(p, r, now) {
+  rr(r.x, r.y, r.w, r.h, 18);
+  cx.fillStyle = G.hasVideo ? 'rgba(10, 3, 24, 0.38)' : 'rgba(10, 3, 24, 0.55)'; cx.fill();
+  cx.strokeStyle = 'rgba(190,150,255,0.16)'; cx.lineWidth = 1; cx.stroke();
+  if (p.flash > 0.02) {   // lampo del bordo dopo una frase riuscita
+    cx.save(); cx.shadowColor = p.flashColor; cx.shadowBlur = 24 * p.flash;
+    cx.strokeStyle = hexA(p.flashColor, p.flash); cx.lineWidth = 2 + 3 * p.flash; cx.stroke(); cx.restore();
+    p.flash *= 0.93;
+  }
+  const top = r.y + Math.max(44, r.h * 0.16), bot = r.y + r.h - 14;
+  const left = r.x + 10, width = r.w - 20;
+  const px = width / SPAN, playX = left + width * PLAY;
+  const tA = now - SPAN * PLAY, tB = now + SPAN * (1 - PLAY);
+  const X = tm => playX + (tm - now) * px;
+  const vis = [];
+  for (const n of p.track.notes) { if (n.t1 < tA) continue; if (n.t0 > tB) break; vis.push(n); }
+  // altezza fissa: la corsia contiene tutte le note della canzone, dalla più bassa alla più alta
+  let vlo = p.track.lo, vhi = p.track.hi;
+  if (vhi - vlo < 10) { const m = (vhi + vlo) / 2; vlo = m - 5; vhi = m + 5; }
+  vlo -= 1.2; vhi += 1.2;
+  const Y = q => top + (vhi - q) / (vhi - vlo) * (bot - top);
+  const lane = (bot - top) / (vhi - vlo);
+  cx.save(); rr(r.x, r.y, r.w, r.h, 18); cx.clip();
+  cx.lineWidth = 1;
+  for (let q = Math.ceil(vlo); q <= vhi; q++) {
+    cx.strokeStyle = (((q % 12) + 12) % 12) === 0 ? 'rgba(255,255,255,0.09)' : 'rgba(255,255,255,0.035)';
+    const y = Math.round(Y(q)) + .5; cx.beginPath(); cx.moveTo(r.x + 8, y); cx.lineTo(r.x + r.w - 8, y); cx.stroke();
+  }
+  // inizio di ogni frase: un segno sottile
+  for (const L of p.track.lines) {
+    if (L.t0 < tA || L.t0 > tB) continue;
+    const x = Math.round(X(L.t0) - 10) + .5;
+    cx.strokeStyle = 'rgba(255,255,255,0.08)'; cx.setLineDash([4, 6]);
+    cx.beginPath(); cx.moveTo(x, top); cx.lineTo(x, bot); cx.stroke(); cx.setLineDash([]);
+  }
+  const bh = Math.max(8, Math.min(30, lane * 0.85));
+  const te = now - latencyOf(p);
+  for (const n of vis) {
+    const xa = X(n.t0), xb = X(n.t1) - 3, y = Y(n.pitch) - bh / 2, w = Math.max(bh, xb - xa);
+    const gold = n.w === 2, free = n.type === 'F';
+    const col = gold ? '#ffd84a' : p.color;
+    rr(xa, y, w, bh, bh / 2);
+    if (G.hasVideo) { cx.fillStyle = 'rgba(8, 3, 18, 0.62)'; cx.fill(); }   // fondo scuro: la nota si legge anche sopra il video
+    cx.fillStyle = free ? 'rgba(255,255,255,0.06)' : hexA(col, 0.16); cx.fill();
+    cx.lineWidth = 2.5; cx.strokeStyle = free ? 'rgba(255,255,255,0.35)' : hexA(col, 0.85); cx.stroke();
+    if (G.song.isTest && w > 34) {     // nel test scrivo il nome della nota dentro la barra
+      cx.font = `700 ${Math.round(Math.min(18, bh * 0.75))}px Outfit`; cx.textAlign = 'center'; cx.textBaseline = 'middle';
+      cx.fillStyle = free ? 'rgba(255,255,255,0.7)' : '#fff'; cx.fillText(Engine.noteName(n.pitch), xa + w / 2, y + bh / 2 + 1);
+      cx.textAlign = 'start'; cx.textBaseline = 'alphabetic';
+    }
+    if (p.scorer.tot.get(n)) {
+      const ratio = p.scorer.ratio(n);
+      const we = Math.min(w, X(Math.min(n.t1, te)) - xa);
+      if (we > 2) {
+        cx.save(); cx.shadowColor = col; cx.shadowBlur = 8 + 22 * ratio;
+        rr(xa, y, Math.max(bh, we), bh, bh / 2);
+        cx.fillStyle = hexA(col, 0.25 + 0.75 * ratio); cx.fill(); cx.restore();
+      }
+    }
+  }
+  // la tua voce: una scia luminosa
+  const tr = p.scorer.trail;
+  drawVoice(p, X, Y, vlo, vhi, tA, playX, left);
+  // linea di canto
+  const beat = (((now - G.S.gap) / (G.S.bm * 4)) % 1 + 1) % 1, pulse = Math.pow(1 - beat, 3);   // batte a tempo
+  const grd = cx.createLinearGradient(0, top, 0, bot);
+  grd.addColorStop(0, hexA(p.color, 0)); grd.addColorStop(.5, hexA(p.color, 0.65 + 0.35 * pulse)); grd.addColorStop(1, hexA(p.color, 0));
+  cx.save(); cx.shadowColor = p.color; cx.shadowBlur = 12 + 14 * pulse; cx.fillStyle = grd; cx.fillRect(playX - 1.5 - pulse, top - 6, 3 + 2 * pulse, bot - top + 12); cx.restore();
+  if (p.lastPitch != null && tr.length && te - tr[tr.length - 1].t < 120) {
+    const last = tr[tr.length - 1], x = X(last.t), y = Y(Math.max(vlo, Math.min(vhi, last.p)));
+    voiceHead(p, x, y);
+  }
+  for (const sp of p.particles) { cx.globalAlpha = Math.max(0, sp.life); cx.fillStyle = sp.c; cx.beginPath(); cx.arc(sp.x, sp.y, sp.s, 0, 7); cx.fill(); }
+  cx.globalAlpha = 1;
+  cx.restore();
+}
+// ----- la voce come scia luminosa -----
+// I punti vengono ammorbiditi e uniti con curve; la scia si spezza dove smetti di cantare.
+const MINSEG = 2;
+function drawVoice(p, X, Y, lo, hi, tFrom, headX, fadeX) {
+  const tr = p.scorer.trail;
+  if (!tr.length) { p.headY = null; return; }
+  let k = tr.length - 1;
+  while (k > 0 && tr[k - 1].t >= tFrom) k--;
+  const segs = [];
+  let cur = null, prev = null, sm = null;
+  for (let i = k; i < tr.length; i++) {
+    const pt = tr[i];
+    // la scia si spezza solo dove smetti di cantare (o su salti enormi): i vocalizzi restano una linea unica
+    const gap = prev && (pt.t - prev.t > 90 || Math.abs(pt.p - prev.p) > 7);
+    if (!cur || gap) { cur = []; segs.push(cur); sm = pt.p; }
+    if (Math.abs(pt.p - sm) > 1.2) sm = pt.p;        // cambio di nota: lo seguo subito
+    else sm += (pt.p - sm) * 0.5;                    // piccole oscillazioni: le ammorbidisco
+    cur.push({ x: X(pt.t), y: Y(Math.max(lo, Math.min(hi, sm))), hit: pt.hit });
+    prev = pt;
+  }
+  p.headY = cur && cur.length >= MINSEG ? cur[cur.length - 1].y : null;   // la punta segue la curva ammorbidita
+  const path = pts => {
+    cx.beginPath(); cx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length - 1; i++) { const mx = (pts[i].x + pts[i + 1].x) / 2, my = (pts[i].y + pts[i + 1].y) / 2; cx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my); }
+    const l = pts[pts.length - 1]; cx.lineTo(l.x, l.y);
+  };
+  // la scia sfuma verso il passato
+  const fade = (a0, a1, col) => { const g = cx.createLinearGradient(fadeX, 0, headX, 0); g.addColorStop(0, hexA(col, a0)); g.addColorStop(1, hexA(col, a1)); return g; };
+  cx.save();
+  cx.lineCap = 'round'; cx.lineJoin = 'round';
+  // alone colorato
+  cx.shadowColor = p.color; cx.shadowBlur = 14;
+  cx.strokeStyle = fade(0, 0.55, p.color); cx.lineWidth = 9;
+  for (const sg of segs) if (sg.length >= MINSEG) { path(sg); cx.stroke(); }
+  cx.shadowBlur = 0;
+  // filo centrale: bianco dove sei sulla nota giusta, colorato dove no
+  cx.lineWidth = 3;
+  for (const sg of segs) {
+    if (sg.length < MINSEG) continue;
+    let i = 0;
+    while (i < sg.length - 1) {
+      const hit = sg[i].hit; let j = i + 1;
+      while (j < sg.length - 1 && sg[j].hit === hit) j++;
+      cx.strokeStyle = hit ? fade(0.1, 1, '#ffffff') : fade(0.05, 0.9, p.color);
+      path(sg.slice(i, j + 1)); cx.stroke();
+      i = j;
+    }
+  }
+  cx.restore();
+}
+// la punta della scia: una piccola cometa che pulsa quando prendi la nota
+function voiceHead(p, x, y) {
+  if (p.headY == null) return;
+  y = p.headY;
+  if (!isFinite(x) || !isFinite(y)) return;
+  p.headX = x; p.headYc = y;
+  const r = p.hitting ? 9 : 6;
+  const g = cx.createRadialGradient(x, y, 0, x, y, r * 3);
+  g.addColorStop(0, p.hitting ? 'rgba(255,255,255,0.95)' : hexA(p.color, 0.9));
+  g.addColorStop(0.35, hexA(p.color, 0.55)); g.addColorStop(1, hexA(p.color, 0));
+  cx.fillStyle = g; cx.beginPath(); cx.arc(x, y, r * 3, 0, 7); cx.fill();
+  cx.fillStyle = '#fff'; cx.beginPath(); cx.arc(x, y, p.hitting ? 3.5 : 2.5, 0, 7); cx.fill();
+  if (p.hitting && Math.random() < 0.45) spawn(p, x, y, p.hitGold ? '#ffd84a' : p.color, p.hitGold ? 3 : 1);
+}
+// ----- giudizio a fine frase, combo, note d'oro -----
+const JUDGE = [[0.9, 'Perfetto!', '#ffd84a'], [0.7, 'Ottimo!', null], [0.45, 'Bene', '#ffffff']];
+function judgeLines(p, rect, te) {
+  const lines = p.track.lines;
+  while (p.lineIdx < lines.length && te > lines[p.lineIdx].t1 + 150) {
+    const L = lines[p.lineIdx++];
+    let tot = 0, got = 0, sung = 0, gold = 0;
+    for (const n of L.notes) {
+      if (!n.w) continue;
+      const w = n.w * n.len; tot += w;
+      const r = p.scorer.ratio(n); got += w * r;
+      if (p.scorer.tot.get(n) && p.scorer.hit.get(n)) sung++;
+      if (n.w === 2 && r >= 0.6) gold++;
+    }
+    if (!tot || !sung) { p.combo = 0; continue; }          // frase non cantata: niente giudizio
+    const ratio = got / tot;
+    const j = JUDGE.find(x => ratio >= x[0]);
+    p.combo = ratio >= 0.7 ? p.combo + 1 : 0;
+    p.best = Math.max(p.best, p.combo);
+    if (ratio >= 0.9) p.perfect++;
+    if (gold) p.golds += gold;
+    if (!j && !gold) continue;
+    const color = j ? (j[2] || p.color) : '#ffd84a';
+    const sub = [p.combo >= 2 ? `Combo ×${p.combo}` : '', gold ? `★ ${gold > 1 ? gold + ' note d\'oro' : 'Nota d\'oro'}` : ''].filter(Boolean).join('  ·  ');
+    popup(rect, j ? j[1] : 'Oro!', sub, color);
+    if (ratio >= 0.7 || gold) { p.flash = 1; p.flashColor = gold ? '#ffd84a' : color; }
+    if (p.headX != null) spawn(p, p.headX, p.headYc, gold ? '#ffd84a' : color, ratio >= 0.9 || gold ? 28 : 12);
+    if (ratio >= 0.9 || gold) sfx.chime(gold ? 1.5 : 1);
+  }
+}
+function popup(rect, text, sub, color) {
+  const d = el('div', 'judge', text); d.style.color = color;
+  if (sub) d.append(el('small', null, sub));
+  Object.assign(d.style, { left: rect.x + rect.w * 0.55 + 'px', top: rect.y + rect.h * 0.12 + 'px' });
+  d.addEventListener('animationend', () => d.remove());
+  $('laneLabels').append(d);
+}
+
+// ----- suoni: campanella per le frasi perfette, applausi alla fine -----
+const sfx = {
+  chime(k = 1) {
+    if (!settings.sfx) return;
+    const c = audioCtx(), t = c.currentTime + 0.01, out = c.createGain(); out.gain.value = 0.07; out.connect(c.destination);
+    for (const [f, d] of [[1046.5 * k, 0.5], [1568 * k, 0.35], [2093 * k, 0.25]]) {
+      const o = c.createOscillator(), g = c.createGain(); o.type = 'sine'; o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(1, t + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+      o.connect(g); g.connect(out); o.start(t); o.stop(t + d + 0.05);
+    }
+  },
+  applause(strength = 1, seconds = 4) {
+    if (!settings.sfx || strength <= 0) return;
+    const c = audioCtx(), sr = c.sampleRate, n = Math.floor(sr * seconds), buf = c.createBuffer(2, n, sr);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = buf.getChannelData(ch), claps = Math.floor(seconds * 30 * strength);
+      for (let k = 0; k < claps; k++) {
+        const start = Math.floor(Math.pow(Math.random(), 0.7) * (n - sr * 0.05)), len = Math.floor(sr * (0.012 + Math.random() * 0.02)), amp = 0.25 + Math.random() * 0.5;
+        const fade = 1 - start / n;                                   // gli applausi si spengono piano
+        for (let i = 0; i < len; i++) d[start + i] += (Math.random() * 2 - 1) * amp * fade * Math.exp(-i / (sr * 0.004));
+      }
+    }
+    const s = c.createBufferSource(); s.buffer = buf;
+    const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1600; bp.Q.value = 0.6;
+    const g = c.createGain(); g.gain.value = 0.22 * Math.min(1, strength);
+    s.connect(bp); bp.connect(g); g.connect(c.destination); s.start();
+  }
+};
+
+// ----- coriandoli nei risultati -----
+function confetti(seconds = 4) {
+  const cv = $('confetti'), g = cv.getContext('2d'), dpr = window.devicePixelRatio || 1;
+  cv.hidden = false; cv.width = innerWidth * dpr; cv.height = innerHeight * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const cols = ['#ff2bd6', '#22e4ff', '#b6ff3b', '#ffb02e', '#ffd84a', '#ffffff'];
+  const bits = Array.from({ length: 180 }, () => ({ x: Math.random() * innerWidth, y: -20 - Math.random() * innerHeight * 0.6, vx: (Math.random() - 0.5) * 2, vy: 2 + Math.random() * 3,
+    r: Math.random() * 6, vr: (Math.random() - 0.5) * 0.3, w: 6 + Math.random() * 6, h: 8 + Math.random() * 8, c: cols[Math.floor(Math.random() * cols.length)] }));
+  const t0 = performance.now();
+  const step = () => {
+    const el2 = performance.now() - t0;
+    g.clearRect(0, 0, innerWidth, innerHeight);
+    for (const b of bits) {
+      b.x += b.vx + Math.sin((el2 / 400) + b.r) * 0.6; b.y += b.vy; b.r += b.vr;
+      g.save(); g.translate(b.x, b.y); g.rotate(b.r); g.fillStyle = b.c; g.globalAlpha = Math.max(0, 1 - Math.max(0, el2 - seconds * 1000 + 800) / 800); g.fillRect(-b.w / 2, -b.h / 2, b.w, b.h * Math.abs(Math.cos(b.r))); g.restore();
+    }
+    if (el2 < seconds * 1000 && !$('results').hidden) requestAnimationFrame(step); else { g.clearRect(0, 0, innerWidth, innerHeight); cv.hidden = true; }
+  };
+  requestAnimationFrame(step);
+}
+function spawn(p, x, y, c, n) {
+  for (let k = 0; k < n; k++) p.particles.push({ x, y, vx: (Math.random() - 0.7) * 3, vy: (Math.random() - 0.5) * 3, life: 1, s: 1.5 + Math.random() * 2.5, c });
+  if (p.particles.length > 160) p.particles.splice(0, p.particles.length - 160);
+}
+function stepParticles(p) {
+  for (const s of p.particles) { s.x += s.vx; s.y += s.vy; s.vy += 0.04; s.life -= 0.025; }
+  p.particles = p.particles.filter(s => s.life > 0);
+}
+function hexA(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`;
+}
+const latencyOf = p => p.kind === 'phone' ? settings.latPhone : settings.latPc;
+
+// ----- testo -----
+function renderLyrics(now) {
+  const box = $('lyrics');
+  const tracks = [...new Set(G.players.map(p => p.track))];
+  const key = tracks.map(tr => { const L = lineFor(tr, now); return L ? tr.lines.indexOf(L) : -1; }).join(',');
+  if (box.dataset.key !== key) {
+    box.dataset.key = key; box.textContent = '';
+    tracks.forEach((tr, ti) => {
+      const L = lineFor(tr, now);
+      const owner = G.players.find(p => p.track === tr);
+      const row = el('div', 'lyr'); row.style.setProperty('--c', owner.color);
+      if (tracks.length > 1) { const w = el('span', 'who', G.players.filter(p => p.track === tr).map(p => p.name).join(' + ')); row.append(w); }
+      row.spans = [];
+      if (L) for (const n of L.notes) { const s = el('span', n.w === 2 ? 'g' : n.type === 'F' ? 'f' : null, n.display); row.append(s); row.spans.push([s, n]); }
+      box.append(row);
+      if (tracks.length === 1) {
+        const nx = L ? tr.lines[tr.lines.indexOf(L) + 1] : null;
+        const nr = el('div', 'lyr next'); if (nx) for (const n of nx.notes) nr.append(el('span', null, n.display));
+        box.append(nr);
+      }
+    });
+  }
+  for (const row of box.children) if (row.spans) for (const [s, n] of row.spans) {
+    const pr = Math.max(0, Math.min(1, (now - n.t0) / Math.max(1, n.t1 - n.t0)));
+    const v = (pr * 100).toFixed(1) + '%';
+    if (s.style.getPropertyValue('--p') !== v) s.style.setProperty('--p', v);
+  }
+  // conto alla rovescia prima di una strofa
+  let cd = '';
+  if (!G.master.paused) for (const tr of tracks) {
+    const L = lineFor(tr, now); if (!L || now >= L.t0) continue;
+    const prev = tr.lines[tr.lines.indexOf(L) - 1];
+    if (!prev || L.t0 - prev.t1 > 4500) { const sec = Math.ceil((L.t0 - now) / 1000); if (sec <= 3) cd = String(sec); }
+  }
+  if ($('countdown').textContent !== cd) $('countdown').textContent = cd;
+}
+
+// ----- ciclo principale -----
+let lastErr = '';
+function reportError(where, err) {
+  const msg = `${where}: ${err && err.message || err}`;
+  if (msg === lastErr) return;
+  lastErr = msg;
+  console.error(msg, err && err.stack);
+  K.logError(msg + '\n' + (err && err.stack || '') + (G ? `\nCanzone: ${G.S.artist} - ${G.S.title}` : ''));
+  toast('Si è verificato un errore (' + (err && err.message || err) + '). L\'ho salvato nel file errori.txt.', 6000);
+}
+window.addEventListener('error', e => reportError('pagina', e.error || e.message));
+window.addEventListener('unhandledrejection', e => reportError('promessa', e.reason));
+function loop() {
+  try { frame(); } catch (err) { reportError('disegno', err); }
+  requestAnimationFrame(loop);
+}
+function frame() {
+  frameNo++;
+  if (G && current === 'sing') {
+    const raw = songTime();                    // posizione che l'app sta mandando alle casse
+    const now = raw - settings.latAudio;       // posizione che stai sentendo adesso
+    const playing = !G.master.paused && !G.ended;
+    // voce di ogni giocatore
+    for (const p of G.players) {
+      const raw0 = p.kind === 'phone' ? phonePitch(p.id) : p.mic ? micPitch(p.mic) : { p: null, r: 0 };
+      const stamp = p.kind === 'phone' ? (phoneData.get(p.id) || {}).at : frameNo;
+      if (stamp !== p.lastSeen) { p.lastSeen = stamp; p.stable = p.stab.push(raw0.p); }
+      const d = { p: raw0.p == null ? null : p.stable, r: raw0.r };
+      p.lastPitch = d.p;
+      p.hitting = false;
+      if (playing) {
+        if (p.diag.length < 60000) p.diag.push([raw, d.p, d.r]);
+        const res = p.scorer.update(now - latencyOf(p), d.p, d.r);
+        p.hitting = res.good; p.hitGold = res.good && res.note && res.note.w === 2;
+      }
+      stepParticles(p);
+    }
+    // disegno
+    const dpr = window.devicePixelRatio || 1, W = canvas.clientWidth, H = canvas.clientHeight;
+    if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) { canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); }
+    cx.setTransform(dpr, 0, 0, dpr, 0, 0); cx.clearRect(0, 0, W, H);
+    const rects = laneRects();
+    G.players.forEach((p, i) => (settings.scroll ? drawLaneScroll : drawLane)(p, rects[i], now));
+    if (playing) G.players.forEach((p, i) => judgeLines(p, rects[i], now - latencyOf(p)));
+    placeLabels(rects);
+    for (const p of G.players) {
+      const sc = p.scorer.score().toLocaleString('it-IT');
+      if (p.ui.score.textContent !== sc) p.ui.score.textContent = sc;
+      const st = p.scorer.streak;
+      const cb = p.combo;
+      p.ui.combo.textContent = cb >= 5 ? `In fiamme! ×${cb}` : cb >= 2 ? `Combo ×${cb}` : '';
+      p.ui.combo.style.opacity = cb >= 2 ? 1 : 0;
+    }
+    renderLyrics(now);
+    // avanzamento e sincronia di base, voce e video
+    const dur = G.S.end || G.master.duration || 1;
+    $('sProg').style.width = Math.min(100, G.master.currentTime / dur * 100) + '%';
+    $('sTime').textContent = fmt(G.master.currentTime) + ' / ' + fmt(dur);
+    const vid = $('vid');
+    if (!vid.hidden && vid.getAttribute('src')) {
+      const target = now / 1000 - G.S.videoGap;
+      if (playing && target >= 0) { if (vid.paused) vid.play().catch(() => {}); if (Math.abs(vid.currentTime - target) > 0.25) vid.currentTime = target; }
+      else if (!playing && !vid.paused) vid.pause();
+    }
+    if (G.S.end && G.master.currentTime >= G.S.end && playing) finishSong();
+  } else if (current === 'home' || current === 'settings') {
+    for (const e of document.querySelectorAll('[data-phone]')) { const d = phonePitch(e.dataset.phone); e.textContent = d.p != null ? Engine.noteName(d.p) : '—'; }
+    if (micTest) { const d = micPitch(micTest); $('micLevel').style.width = Math.min(100, d.r * 400) + '%'; $('micNote').textContent = d.p != null ? Engine.noteName(d.p) : '—'; }
+  }
+}
+
+/* ================= RISULTATI ================= */
+async function finishSong() {
+  if (!G || G.ended) return;
+  G.ended = true;
+  G.master.pause();
+  if (G.song.isTest) { openDiag(); return; }
+  const res = G.players.map(p => ({ name: p.name, color: p.color, score: p.scorer.score(), perfect: p.perfect, combo: p.best, golds: p.golds }));
+  res.sort((a, b) => b.score - a.score);
+  const list = scores[G.song.id] || [];
+  const best = list.length ? list[0].score : 0;
+  for (const r of res) if (r.score > 0) list.push({ name: r.name, score: r.score, date: Date.now() });
+  list.sort((a, b) => b.score - a.score);
+  scores[G.song.id] = list.slice(0, 10);
+  K.setScores(scores);
+  $('rSong').textContent = G.S.artist + ' – ' + G.S.title;
+  const box = $('rList'); box.textContent = '';
+  res.forEach((r, i) => {
+    const row = el('div', 'res' + (i === 0 && res.length > 1 ? ' first' : '')); row.style.color = r.color;
+    const mid = el('div');
+    const nm = el('div', 'nm', r.name);
+    if (r.score > best && i === 0 && r.score > 0) nm.append(el('span', 'new', 'Nuovo record'));
+    const stars = Math.round(r.score / 2000);
+    mid.append(nm, el('div', 'rt', Engine.rating(r.score)), el('div', 'stars', '★'.repeat(stars) + '☆'.repeat(5 - stars)),
+      el('div', 'rstats', `Frasi perfette ${r.perfect}  ·  Combo migliore ×${r.combo}  ·  Note d'oro ${r.golds}`));
+    const sc = el('div', 'sc', '0');
+    row.append(el('div', 'pos', String(i + 1)), mid, sc);
+    box.append(row);
+    const t0 = performance.now();
+    const tick = () => { const k = Math.min(1, (performance.now() - t0) / 1600); sc.textContent = Math.round(r.score * (1 - Math.pow(1 - k, 3))).toLocaleString('it-IT'); if (k < 1) requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  });
+  $('results').hidden = false; renderQueue(); requestAnimationFrame(() => (queue.length ? $('rNext') : $('rAgain')).focus());
+  const top = res[0] ? res[0].score : 0;
+  sfx.applause(top >= 8000 ? 1.4 : top >= 6000 ? 1 : top >= 3500 ? 0.6 : top > 0 ? 0.3 : 0, top >= 6000 ? 6 : 4);
+  if (top >= 6000 || (top > best && top > 0)) confetti(top >= 8000 ? 6 : 4);
+}
+function closeResults() { quitSong(); }
+$('rAgain').addEventListener('click', restart);
+$('rDiag').addEventListener('click', openDiag);
+$('rOther').addEventListener('click', quitSong);
+
+/* ================= TEST E ANALISI TECNICA ================= */
+// Esercizio "ascolta e ripeti": l'app suona una nota, poi tu la ricanti nella pausa che segue.
+// Mentre suona la nota stai zitto: così capisco anche se il microfono sente le casse.
+function exerciseText() {
+  const out = ['#TITLE:Test del microfono', '#ARTIST:Karaoke Night', '#BPM:120', '#GAP:2500'];
+  const NAMES = ['Do', 'Do♯', 'Re', 'Re♯', 'Mi', 'Fa', 'Fa♯', 'Sol', 'Sol♯', 'La', 'La♯', 'Si'];
+  const seq = [[0, 6], [2, 6], [4, 6], [5, 6], [7, 6], [5, 6], [4, 6], [2, 6], [0, 6], [7, 10], [0, 10]];
+  let b = 0;
+  seq.forEach(([p, len], i) => {
+    if (i) out.push(`- ${b}`);
+    out.push(`F ${b} ${len} ${p} Ascolta il ${NAMES[((p % 12) + 12) % 12]}`);
+    b += len + 2;
+    out.push(`: ${b} ${len} ${p}  → canta: la`);
+    b += len + 4;
+  });
+  out.push('E');
+  return out.join('\n');
+}
+async function exerciseAudio(S) {
+  const sr = 44100, end = S.tracks[0].notes[S.tracks[0].notes.length - 1].t1 / 1000 + 1.5;
+  const oc = new OfflineAudioContext(1, Math.ceil(sr * end), sr);
+  const out = oc.createGain(); out.gain.value = 0.7; out.connect(oc.destination);
+  const hz = m => 440 * Math.pow(2, (m - 69) / 12);
+  const noise = oc.createBuffer(1, sr * 0.05, sr);
+  { const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (sr * 0.008)); }
+  const click = (t, loud) => { const s = oc.createBufferSource(); s.buffer = noise; const g = oc.createGain(); g.gain.value = loud ? 0.9 : 0.45; s.connect(g); g.connect(out); s.start(t); };
+  for (const n of S.tracks[0].notes) {
+    if (n.type !== 'F') continue;    // nella parte "canta" nessuna melodia: solo il metronomo
+    const o = oc.createOscillator(), g = oc.createGain(); o.type = 'triangle'; o.frequency.value = hz(60 + n.pitch);
+    const t = n.t0 / 1000, d = (n.t1 - n.t0) / 1000;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.35, t + 0.03); g.gain.setTargetAtTime(0, t + d * 0.9, 0.04);
+    o.connect(g); g.connect(out); o.start(t); o.stop(t + d + 0.3);
+  }
+  const first = S.tracks[0].notes[0].t0 / 1000;
+  for (let k = 0, t = first - 2; t < end - 1.2; k++, t += 0.5) click(t, k % 4 === 0);
+  return oc.startRendering();
+}
+async function startTest() {
+  const key = $('testSrc').value;
+  if (!key) { toast('Collega un telefono o un microfono per fare il test.'); return; }
+  toast('Preparo il test…', 1500);
+  const text = exerciseText();
+  const S = Engine.parse(text);
+  const buffer = await exerciseAudio(S);
+  const src = sources().find(x => x.key === key);
+  stopMicTest();
+  await startSong({ id: '__test__', isTest: true, text, buffer, title: 'Test del microfono', artist: 'Karaoke Night', url: {} },
+    [{ src: key, name: src && src.kind === 'phone' ? src.name : 'Tu', part: 0 }], 0);
+  toast('L\'app suona una nota e tu stai zitto, poi la ripeti cantando "la". Va bene qualsiasi ottava.', 8000);
+}
+
+let diagIdx = 0;
+function openDiag() {
+  if (!G) return;
+  diagIdx = 0;
+  G.reports = G.players.map(p => Engine.analyze(p.diag, p.track, {
+    currentLatency: settings.latAudio + latencyOf(p), tolerance: settings.tol, exercise: !!G.song.isTest, arrivals: p.kind === 'phone' ? arrivals.get(p.id) : null }));
+  $('results').hidden = true;
+  $('diag').hidden = false;
+  renderDiag();
+  requestAnimationFrame(() => $('dClose').focus());
+}
+function closeDiag() {
+  $('diag').hidden = true;
+  if (G && G.song.isTest) quitSong();
+  else if (G && G.ended) { $('results').hidden = false; requestAnimationFrame(() => $('rAgain').focus()); }
+}
+const pct = x => Math.round(x * 100) + '%';
+function verdicts(p, R) {
+  const v = [];   // [stato: ok|warn|bad, titolo, testo]
+  const unit = p.kind === 'phone' ? 'telefoni' : 'microfono PC';
+  if (!R.enough) {
+    v.push(['bad', 'Troppo pochi dati', R.voice && R.voice.presence < 0.2
+      ? 'Durante le note non ti ho quasi sentito. Controlla che il microfono giusto sia scelto e che non sia disattivato.'
+      : 'Ho sentito troppe poche note cantate per un giudizio. Canta "la" sopra tutte le note, anche piano.']);
+    return v;
+  }
+  const L = R.latency, V = R.voice, P = R.pitch;
+  // ritardo
+  if (!L.reliable) v.push(['warn', 'Ritardo: non chiaro', 'La tua voce non combacia bene con le note a nessun ritardo. Prima sistemiamo volume e intonazione, poi rifai il test.']);
+  else {
+    const diff = L.best - L.current, micNew = Math.max(0, L.best - settings.latAudio);
+    if (Math.abs(diff) <= 40) v.push(['ok', `Ritardo: giusto (${L.current} ms in tutto)`, `Audio ${settings.latAudio} ms + ${unit} ${L.current - settings.latAudio} ms: la tua voce arriva quando deve.`]);
+    else v.push(['warn', `Ritardo: meglio ${L.best} ms in tutto`, `Ora è impostato ${L.current} ms in tutto (audio ${settings.latAudio} + ${unit} ${L.current - settings.latAudio}). Con ${L.best} ms avresti preso il ${pct(L.peak)} del tempo sulle note invece del ${pct(L.atCurrent)}. Consiglio: ${unit} a ${micNew} ms.${L.best < settings.latAudio ? ' Il ritardo audio sembra troppo alto: rifai la calibrazione del ritmo.' : ''}`]);
+  }
+  // volume
+  if (V.presence < 0.35) v.push(['bad', 'Volume: ti sento poco', `Durante le note ti ho sentito solo il ${pct(V.presence)} del tempo. Avvicina il microfono alla bocca${p.kind === 'pc' ? ' o alza il volume del microfono nelle impostazioni audio di Windows' : ''}.`]);
+  else if (V.peak > 0.75) v.push(['warn', 'Volume: troppo forte', 'In alcuni punti il segnale satura e distorce. Allontana un po\' il microfono o abbassane il volume.']);
+  else v.push(['ok', 'Volume: buono', `Ti sento bene durante le note (${pct(V.presence)} del tempo).`]);
+  // riconoscimento delle note
+  if (V.detection < 0.55) v.push(['bad', 'Riconoscimento: difficile', `Quando canti capisco la nota solo il ${pct(V.detection)} delle volte. Di solito è colpa di rumore, eco o voce soffiata: prova con vocali piene ("la", "o") e con le cuffie.`]);
+  else if (V.detection < 0.8) v.push(['warn', 'Riconoscimento: discreto', `Capisco la nota il ${pct(V.detection)} delle volte. Va bene, ma con meno rumore intorno andrebbe meglio.`]);
+  else v.push(['ok', 'Riconoscimento: ottimo', `Capisco la nota che canti il ${pct(V.detection)} delle volte.`]);
+  // intonazione
+  const share = P.notesSung ? P.notesOk / P.notesSung : 0;
+  const bias = Math.abs(P.bias) >= 25 ? ` Tendi a cantare un po' ${P.bias > 0 ? 'crescente (più alto)' : 'calante (più basso)'}: in media ${Math.abs(P.bias)} cent.` : '';
+  const oct = P.octave ? ` Canti ${Math.abs(P.octave) === 1 ? 'un\'ottava' : Math.abs(P.octave) + ' ottave'} ${P.octave < 0 ? 'sotto' : 'sopra'} lo spartito: va benissimo, il gioco lo accetta.` : '';
+  v.push([share >= 0.7 ? 'ok' : share >= 0.4 ? 'warn' : 'bad', `Intonazione: ${P.notesOk} note su ${P.notesSung}`,
+    `Hai preso giuste ${P.notesOk} delle ${P.notesSung} note cantate (errore medio ${P.error} cent; 100 cent = un semitono).${bias}${oct}`]);
+  // casse nel microfono
+  if (R.bleed != null) {
+    if (R.bleed > 0.2) v.push(['bad', 'Il microfono sente le casse', `Mentre dovevi stare in silenzio, il microfono ha sentito la musica il ${pct(R.bleed)} del tempo: ti darebbe punti anche senza cantare. Usa le cuffie o abbassa il volume.`]);
+    else v.push(['ok', 'Casse: nessun problema', 'Durante l\'ascolto il microfono non ha sentito la musica.']);
+  } else if (V.gapPitched > 0.35) {
+    v.push(['warn', 'Note nelle pause', `Nelle pause tra le strofe ho sentito note il ${pct(V.gapPitched)} del tempo: o canti anche lì (cori?), o il microfono sente le casse. Con le cuffie il punteggio è più giusto.`]);
+  }
+  // rete
+  if (R.network) {
+    const N = R.network;
+    if (N.longPauses > 3 || N.interval > 60) v.push(['warn', 'Wi-Fi: a scatti', `I dati dal telefono arrivano ogni ${N.interval} ms, con ${N.longPauses} interruzioni lunghe. Avvicinati al router o tieni il telefono sbloccato con lo schermo acceso.`]);
+    else v.push(['ok', 'Wi-Fi: stabile', `I dati dal telefono arrivano regolari (ogni ${N.interval} ms).`]);
+  }
+  return v;
+}
+function renderDiag() {
+  const p = G.players[diagIdx], R = G.reports[diagIdx];
+  $('dSub').textContent = (G.song.isTest ? 'Test del microfono' : G.S.artist + ' – ' + G.S.title) + ' · ' + p.name + ' · ' + (p.kind === 'phone' ? 'telefono' : 'microfono del PC');
+  const tabs = $('dTabs'); tabs.textContent = '';
+  if (G.players.length > 1) G.players.forEach((q, i) => {
+    const c = el('button', 'chip nav' + (i === diagIdx ? ' on' : ''), q.name);
+    c.addEventListener('click', () => { diagIdx = i; renderDiag(); });
+    tabs.append(c);
+  });
+  const box = $('dCards'); box.textContent = '';
+  for (const [st, title, text] of verdicts(p, R)) {
+    const c = el('div', 'dcard ' + st);
+    c.append(el('b', null, title), el('p', null, text));
+    box.append(c);
+  }
+  const L = R.latency;
+  const canApply = R.enough && L && L.reliable && Math.abs(L.best - L.current) > 40;
+  $('dApply').hidden = !canApply;
+  if (canApply) $('dApply').textContent = `Usa ${Math.max(0, L.best - settings.latAudio)} ms per ${p.kind === 'phone' ? 'i telefoni' : 'il microfono PC'}`;
+  drawCurve(R, p.color);
+}
+function drawCurve(R, color) {
+  const c = $('dCurve'), g = c.getContext('2d');
+  const dpr = window.devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight;
+  c.width = W * dpr; c.height = H * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const L = R.latency; if (!L) { c.hidden = true; return; } c.hidden = false;
+  const pl = 44, pr = 14, pt = 12, pb = 28;
+  const X = d => pl + (d + 150) / 850 * (W - pl - pr), Y = v => pt + (1 - v / Math.max(0.2, L.peak * 1.15)) * (H - pt - pb);
+  g.font = '13px Outfit'; g.fillStyle = 'rgba(255,255,255,.55)'; g.strokeStyle = 'rgba(255,255,255,.1)';
+  for (const d of [0, 200, 400, 600]) { g.beginPath(); g.moveTo(X(d), pt); g.lineTo(X(d), H - pb); g.stroke(); g.fillText(d + ' ms', X(d) - 16, H - 8); }
+  g.fillText('note prese', 0, pt + 10);
+  g.beginPath(); L.curve.forEach(([d, v], i) => (i ? g.lineTo : g.moveTo).call(g, X(d), Y(v)));
+  g.strokeStyle = color; g.lineWidth = 2.5; g.shadowColor = color; g.shadowBlur = 10; g.stroke(); g.shadowBlur = 0;
+  const mark = (d, col, label) => { g.strokeStyle = col; g.setLineDash([5, 5]); g.beginPath(); g.moveTo(X(d), pt); g.lineTo(X(d), H - pb); g.stroke(); g.setLineDash([]); g.fillStyle = col; g.fillText(label, Math.min(W - 90, X(d) + 6), pt + 12); };
+  mark(L.current, 'rgba(255,255,255,.8)', 'adesso');
+  if (L.reliable) mark(L.best, '#ffd84a', 'migliore');
+}
+function reportText() {
+  const lines = ['RAPPORTO KARAOKE NIGHT', (G.song.isTest ? 'Test del microfono' : G.S.artist + ' - ' + G.S.title), new Date().toLocaleString('it-IT'), ''];
+  G.players.forEach((p, i) => {
+    const R = G.reports[i];
+    lines.push(`== ${p.name} (${p.kind === 'phone' ? 'telefono' : 'microfono PC'}) ==`);
+    for (const [st, t, x] of verdicts(p, R)) lines.push(`[${st === 'ok' ? 'OK' : st === 'warn' ? 'ATTENZIONE' : 'PROBLEMA'}] ${t}: ${x}`);
+    if (R.latency) lines.push(`Dati: ritardo attuale ${R.latency.current} ms, migliore ${R.latency.best} ms (affidabile: ${R.latency.reliable ? 'sì' : 'no'}), corrispondenza ${pct(R.latency.atCurrent)} -> ${pct(R.latency.peak)}`);
+    if (R.voice) lines.push(`Voce: presenza ${pct(R.voice.presence)}, riconoscimento ${pct(R.voice.detection)}, livello ${R.voice.level.toFixed(3)}, picco ${R.voice.peak.toFixed(3)}, rumore ${R.voice.noise.toFixed(3)}, note nelle pause ${pct(R.voice.gapPitched)}`);
+    if (R.pitch) lines.push(`Note: ${R.pitch.notesOk}/${R.pitch.notesSung} giuste su ${R.pitch.notesTotal}, errore medio ${R.pitch.error} cent, tendenza ${R.pitch.bias} cent, ottava ${R.pitch.octave}`);
+    if (R.bleed != null) lines.push(`Casse nel microfono: ${pct(R.bleed)}`);
+    if (R.network) lines.push(`Rete: intervallo ${R.network.interval} ms, peggiore ${R.network.worst} ms, pause lunghe ${R.network.longPauses}`);
+    lines.push(`Impostazioni: difficoltà ${settings.tol}, spartito ${settings.scroll ? 'scorrevole' : 'a pagine'}, frame registrati ${R.frames}`);
+    lines.push('');
+  });
+  return lines.join('\n');
+}
+$('dClose').addEventListener('click', closeDiag);
+$('dApply').addEventListener('click', () => {
+  const p = G.players[diagIdx], L = G.reports[diagIdx].latency;
+  const mic = Math.max(0, L.best - settings.latAudio);
+  if (p.kind === 'phone') settings.latPhone = mic; else settings.latPc = mic;
+  saveSettings();
+  G.reports.forEach((R, i) => { if (R.latency && G.players[i].kind === p.kind) R.latency.current = settings.latAudio + mic; });
+  toast('Fatto: ritardo ' + (p.kind === 'phone' ? 'telefoni' : 'microfono PC') + ' a ' + mic + ' ms');
+  renderDiag();
+});
+$('dCopy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(reportText()); toast('Rapporto copiato: incollalo nella chat con Claude.'); }
+  catch { toast('Non riesco a copiare: usa "Salva rapporto".'); }
+});
+$('dSave').addEventListener('click', async () => {
+  const f = await K.saveReport(reportText());
+  if (f) toast('Rapporto salvato in ' + f, 6000);
+});
+
+/* ================= IMPOSTAZIONI ================= */
+let micTest = null;
+async function renderSettings() {
+  const ul = $('folderList'); ul.textContent = '';
+  if (!settings.folders.length) ul.append(el('li', 'muted', 'Nessuna cartella. Aggiungi la cartella songs.'));
+  settings.folders.forEach((f, i) => {
+    const li = el('li'); li.append(el('span', null, f));
+    const rm = el('button', 'btn small nav', 'Togli');
+    rm.addEventListener('click', async () => { settings.folders.splice(i, 1); await saveSettings(); renderSettings(); scanLibrary(); });
+    li.append(rm); ul.append(li);
+  });
+  const sel = $('pcMic'); sel.textContent = '';
+  const devs = await micDevices();
+  if (!devs.length) { const o = el('option', null, 'Microfono predefinito'); o.value = 'default'; sel.append(o); }
+  devs.forEach((d, i) => { const o = el('option', null, d.label || 'Microfono ' + (i + 1)); o.value = d.deviceId; sel.append(o); });
+  sel.value = settings.pcMic; if (!sel.value && sel.options.length) sel.selectedIndex = 0;
+  for (const [id, key, unit] of [['latAudio', 'latAudio', ' ms'], ['latPc', 'latPc', ' ms'], ['latPhone', 'latPhone', ' ms'], ['guide', 'guide', '%']]) { $(id).value = settings[key]; $(id + 'V').textContent = settings[key] + unit; }
+  $('tol').value = String(settings.tol); $('showVideo').checked = !!settings.video; $('sfx').checked = !!settings.sfx;
+  $('scrollMode').value = settings.scroll ? 'scroll' : 'page';
+  devices = devs;
+  const ts = $('testSrc'), prev = ts.value; ts.textContent = '';
+  for (const src of sources()) { const o = el('option', null, src.label); o.value = src.key; ts.append(o); }
+  if ([...ts.options].some(o => o.value === prev)) ts.value = prev;
+}
+$('addFolder').addEventListener('click', addFolder);
+$('rescan').addEventListener('click', scanLibrary);
+$('pcMic').addEventListener('change', e => { settings.pcMic = e.target.value; saveSettings(); stopMicTest(); });
+for (const [id, unit] of [['latAudio', ' ms'], ['latPc', ' ms'], ['latPhone', ' ms'], ['guide', '%']])
+  $(id).addEventListener('input', e => { settings[id] = +e.target.value; $(id + 'V').textContent = e.target.value + unit; saveSettings(); });
+$('tol').addEventListener('change', e => { settings.tol = +e.target.value; saveSettings(); });
+$('showVideo').addEventListener('change', e => { settings.video = e.target.checked; saveSettings(); });
+$('sfx').addEventListener('change', e => { settings.sfx = e.target.checked; saveSettings(); if (settings.sfx) sfx.chime(); });
+$('scrollMode').addEventListener('change', e => { settings.scroll = e.target.value === 'scroll'; saveSettings(); });
+$('testGo').addEventListener('click', startTest);
+$('openLog').addEventListener('click', async () => { const r = await K.openLog(); if (r) toast('Nessun errore registrato finora.'); });
+$('micTest').addEventListener('click', async () => {
+  if (micTest) { stopMicTest(); return; }
+  try { micTest = await openMic(settings.pcMic); $('micTest').textContent = 'Ferma'; renderSettings(); }
+  catch { toast('Non riesco ad aprire il microfono.'); }
+});
+function stopMicTest() { if (micTest) { closeMics(); micTest = null; } $('micTest').textContent = 'Prova'; $('micLevel').style.width = '0'; $('micNote').textContent = '—'; }
+
+/* ================= CALIBRAZIONE DEL RITARDO AUDIO ================= */
+// Suono 4 colpi di avvio e 16 colpi: tu batti a tempo. La differenza tra quando l'app manda il colpo
+// e quando lo batti è il tempo che il suono impiega ad arrivarti.
+const CAL = { running: false, audio: null, clock: null, first: 0, step: 600, n: 16, taps: [] };
+async function calibAudio() {
+  const sr = 44100, lead = 1, total = lead + (4 + CAL.n) * CAL.step / 1000 + 1.2;
+  const oc = new OfflineAudioContext(1, Math.ceil(sr * total), sr);
+  for (let k = 0; k < 4 + CAL.n; k++) {
+    const t = lead + k * CAL.step / 1000;
+    const o = oc.createOscillator(), g = oc.createGain();
+    o.frequency.value = k < 4 ? 1320 : 880; o.type = 'square';
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.5, t + 0.002); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
+    o.connect(g); g.connect(oc.destination); o.start(t); o.stop(t + 0.08);
+  }
+  CAL.first = (lead + 4 * CAL.step / 1000) * 1000;
+  return oc.startRendering();
+}
+function openCalib() {
+  stopMicTest();
+  $('cResult').textContent = ''; $('cStart').textContent = 'Inizia'; drawCalibProg();
+  $('calib').hidden = false; requestAnimationFrame(() => $('cStart').focus());
+}
+function closeCalib() {
+  CAL.running = false; if (CAL.audio) { CAL.audio.onended = null; CAL.audio.dispose(); CAL.audio = null; }
+  $('calib').hidden = true; renderSettings(); requestAnimationFrame(() => $('calibGo').focus());
+}
+function drawCalibProg() {
+  const box = $('cProg'); box.textContent = '';
+  for (let k = 0; k < CAL.n; k++) { const i = el('i'); const tp = CAL.taps.find(x => x.k === k); if (tp) i.className = 'ok'; box.append(i); }
+}
+async function startCalib() {
+  CAL.taps = []; drawCalibProg(); $('cResult').textContent = 'Ascolta i primi 4 colpi…';
+  if (CAL.audio) CAL.audio.dispose();
+  CAL.audio = new StemPlayer(); CAL.audio.add('click', await calibAudio());
+  CAL.audio.onended = finishCalib;
+  CAL.running = true;
+  try { await CAL.audio.play(); } catch { $('cResult').textContent = 'Non riesco a far partire il suono.'; CAL.running = false; return; }
+  $('cTap').focus();
+}
+function calibTap() {
+  if (!CAL.running || !CAL.audio) return;
+  const b = $('cTap'); b.classList.add('hit'); setTimeout(() => b.classList.remove('hit'), 90);
+  const t = CAL.audio.currentTime * 1000;
+  const k = Math.round((t - CAL.first) / CAL.step);
+  if (k < 0 || k >= CAL.n || CAL.taps.some(x => x.k === k)) return;
+  const off = t - (CAL.first + k * CAL.step);
+  if (Math.abs(off) > CAL.step * 0.45) return;
+  CAL.taps.push({ k, off }); drawCalibProg();
+  if (CAL.taps.length === 1) $('cResult').textContent = 'Così! Continua a tempo…';
+}
+function finishCalib() {
+  CAL.running = false;
+  const offs = CAL.taps.map(x => x.off).sort((a, b) => a - b);
+  if (offs.length < 8) { $('cResult').textContent = `Ho contato solo ${offs.length} battiti su ${CAL.n}: riprova.`; $('cStart').textContent = 'Riprova'; return; }
+  const med = offs[Math.floor(offs.length / 2)];
+  const spread = offs.map(o => Math.abs(o - med)).sort((a, b) => a - b)[Math.floor(offs.length / 2)];
+  const val = Math.max(0, Math.min(500, Math.round(med / 10) * 10));
+  settings.latAudio = val; saveSettings();
+  $('cResult').textContent = `Il suono ti arriva circa ${val} ms dopo. Ritardo audio impostato a ${val} ms.` +
+    (spread > 45 ? ' I battiti erano un po\' irregolari: se vuoi, rifallo.' : '');
+  $('cStart').textContent = 'Rifai';
+}
+$('calibGo').addEventListener('click', openCalib);
+$('cStart').addEventListener('click', startCalib);
+$('cClose').addEventListener('click', closeCalib);
+$('cTap').addEventListener('pointerdown', e => { e.preventDefault(); calibTap(); });
+
+/* ================= AVVIO ================= */
+if (K.isTest) window.__kn = { get G() { return G; } };   // solo per le prove automatiche
+$('quitBtn').addEventListener('click', () => K.quit());
+(async () => {
+  const saved = await K.getSettings();
+  settings = { ...DEFAULTS, ...saved };
+  if (saved && saved.latAudio == null && (saved.latPc != null || saved.latPhone != null)) {
+    // versioni 0.1-0.2.1: un solo ritardo per audio + microfono. Lo divido senza cambiare il totale.
+    settings.latPc = Math.max(0, (saved.latPc ?? 120) - settings.latAudio);
+    settings.latPhone = Math.max(0, (saved.latPhone ?? 180) - settings.latAudio);
+    saveSettings();
+  }
+  scores = await K.getScores();
+  const cached = await K.cachedLibrary();
+  if (cached && cached.songs && JSON.stringify(cached.folders) === JSON.stringify(settings.folders)) library = cached;
+  renderPhones();
+  startPhones().then(() => { K.listPhones(); publishLibrary(); publishQueue(); });
+  show('home');
+  requestAnimationFrame(loop);
+  if (!settings.engine2) {
+    // dalla 0.5 il motore audio compensa da solo il ritardo della scheda audio: la vecchia calibrazione è troppo alta
+    const hadCalib = saved && saved.latAudio != null;
+    settings.engine2 = true; saveSettings();
+    if (hadCalib) setTimeout(() => toast('Nuovo motore audio: rifai la calibrazione (Impostazioni → Audio) e poi il test del microfono.', 9000), 1200);
+  }
+  if (settings.folders.length && !(cached && cached.songs)) scanLibrary();
+})();
+}
