@@ -394,6 +394,8 @@ function initUpdater() {
   if (!app.isPackaged || process.env.KN_TEST) return;
   if (!fs.existsSync(path.join(process.resourcesPath, 'app-update.yml'))) return;
   try { updater = require('electron-updater').autoUpdater; } catch { return; }
+  // l'installer scaricato serve solo per installare: all'avvio successivo non serve più
+  try { fs.rmSync(path.join(process.env.LOCALAPPDATA || app.getPath('temp'), 'karaoke-night-updater', 'pending'), { recursive: true, force: true }); } catch {}
   updater.autoDownload = true;
   updater.autoInstallOnAppQuit = true;
   updater.logger = null;
