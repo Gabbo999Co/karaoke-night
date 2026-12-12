@@ -20,21 +20,40 @@ jobs:
           cache: npm
 
       - name: Controlla che la versione sia nuova
+        id: ver
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           V=$(node -p "require('./package.json').version")
           echo "Versione da pubblicare: $V"
-          if gh release view "v$V" > /dev/null 2>&1; then
-            echo "::error::La versione $V è già pubblicata. Nel codice va aumentato il numero di versione."
-            exit 1
+          echo "v=$V" >> "$GITHUB_OUTPUT"
+          if gh release view "v$V" --json assets --jq '.assets[].name' > assets.txt 2>/dev/null; then
+            if grep -qx latest.yml assets.txt; then
+              echo "::error::La versione $V è già pubblicata. Nel codice va aumentato il numero di versione."
+              exit 1
+            fi
+            echo "La release v$V esiste ma è incompleta: la completo."
+            echo "exists=1" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Installa
         run: npm ci
 
-      - name: Crea l'installer e pubblica la release
+      - name: Crea l'installer
+        run: npx electron-builder --win nsis --x64 --publish never
+
+      - name: Pubblica la release
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npx electron-builder --win nsis --x64 --publish always
+        run: |
+          V=${{ steps.ver.outputs.v }}
+          FILES="dist-setup/Karaoke-Night-Setup-$V.exe dist-setup/Karaoke-Night-Setup-$V.exe.blockmap dist-setup/latest.yml"
+          ls -la $FILES
+          if [ "${{ steps.ver.outputs.exists }}" = "1" ]; then
+            gh release upload "v$V" $FILES --clobber
+            gh release edit "v$V" --latest --draft=false
+          else
+            gh release create "v$V" $FILES --title "Karaoke Night $V" --notes "Versione $V di Karaoke Night. Chi ha il programma installato la riceve da solo." --latest
+          fi
