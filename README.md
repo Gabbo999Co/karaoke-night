@@ -15,3 +15,8 @@ Vai su **Releases** (a destra) e scarica `Karaoke-Night-Setup-…exe`.
 Windows può mostrare "Windows ha protetto il PC": clicca "Ulteriori informazioni" e poi "Esegui comunque".
 
 Istruzioni complete in [Leggimi.txt](Leggimi.txt).
+
+## Pubblicare una versione nuova
+
+Scheda **Actions** > **Pubblica versione** > **Run workflow**. GitHub crea l'installer e la release;
+i programmi già installati si aggiornano da soli.

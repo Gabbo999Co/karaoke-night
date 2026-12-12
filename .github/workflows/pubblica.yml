@@ -1,0 +1,40 @@
+# Pulsante "Pubblica versione": crea l'installer per Windows e la release su GitHub.
+# I programmi già installati la trovano da soli e si aggiornano.
+name: Pubblica versione
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  pubblica:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Controlla che la versione sia nuova
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V=$(node -p "require('./package.json').version")
+          echo "Versione da pubblicare: $V"
+          if gh release view "v$V" > /dev/null 2>&1; then
+            echo "::error::La versione $V è già pubblicata. Nel codice va aumentato il numero di versione."
+            exit 1
+          fi
+
+      - name: Installa
+        run: npm ci
+
+      - name: Crea l'installer e pubblica la release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --win nsis --x64 --publish always
