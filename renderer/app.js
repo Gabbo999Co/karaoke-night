@@ -79,6 +79,11 @@ function back() {
 function handleKey(key, e) {
   const a = document.activeElement;
   const typing = a && (a.tagName === 'INPUT' && a.type !== 'range' && a.type !== 'checkbox');
+  if (ddOpen) {
+    const k = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'ok', ' ': 'ok', Escape: 'back', Tab: 'back' }[key] || key;
+    if (['up', 'down', 'left', 'right', 'ok', 'back'].includes(k)) { e && e.preventDefault(); ddOpen.key(k); return; }
+  }
+  if (a && a.classList.contains('dd-btn') && (key === 'Enter' || key === ' ' || key === 'ok')) { e && e.preventDefault(); a.click(); return; }
   if (key === 'Escape' || key === 'back') { e && e.preventDefault(); back(); return; }
   if (!$('calib').hidden && CAL.running && (key === ' ' || key === 'ok')) { e && e.preventDefault(); calibTap(); return; }
   if (current === 'sing' && $('pause').hidden && $('results').hidden && $('diag').hidden) {
@@ -216,6 +221,52 @@ async function micDevices() {
 }
 
 /* ================= LIBRERIA ================= */
+/* ================= MENU A TENDINA (al posto di quello di Windows) ================= */
+let ddOpen = null;
+function makeDropdown(root, label) {
+  const btn = el('button', 'dd-btn nav'); btn.type = 'button'; btn.setAttribute('aria-haspopup', 'listbox'); btn.setAttribute('aria-label', label);
+  const txt = el('span', 'dd-txt'); btn.append(txt);
+  const menu = el('ul', 'dd-menu'); menu.hidden = true; menu.setAttribute('role', 'listbox');
+  root.append(btn, menu);
+  let opts = [], value = null, hl = 0;
+  const paint = () => {
+    const o = opts.find(x => x.value === value) || opts[0];
+    txt.textContent = o ? (root.dataset.prefix || '') + o.label : '';
+    menu.textContent = '';
+    opts.forEach((o, i) => {
+      const li = el('li', (o.value === value ? 'sel' : '') + (i === hl ? ' hl' : ''));
+      li.setAttribute('role', 'option'); li.dataset.i = i;
+      li.append(el('span', null, o.label));
+      if (o.count != null) li.append(el('small', null, String(o.count)));
+      menu.append(li);
+    });
+  };
+  const choose = i => {
+    const o = opts[i]; close();
+    if (o && o.value !== value) { value = o.value; paint(); root.dispatchEvent(new Event('change')); }
+  };
+  const open = () => {
+    if (ddOpen && ddOpen !== root) ddOpen.close();
+    hl = Math.max(0, opts.findIndex(x => x.value === value)); paint();
+    menu.hidden = false; root.classList.add('open'); ddOpen = root;
+    const cur = menu.children[hl]; if (cur) cur.scrollIntoView({ block: 'nearest' });
+  };
+  const close = () => { menu.hidden = true; root.classList.remove('open'); if (ddOpen === root) ddOpen = null; btn.focus(); };
+  root.close = close;
+  root.key = key => {
+    if (key === 'up' || key === 'down') { hl = (hl + (key === 'down' ? 1 : -1) + opts.length) % opts.length; paint(); const c = menu.children[hl]; if (c) c.scrollIntoView({ block: 'nearest' }); return; }
+    if (key === 'ok') { choose(hl); return; }
+    close();
+  };
+  btn.addEventListener('click', () => (menu.hidden ? open() : close()));
+  menu.addEventListener('mousedown', e => e.preventDefault());
+  menu.addEventListener('click', e => { const li = e.target.closest('li'); if (li) choose(+li.dataset.i); });
+  menu.addEventListener('mousemove', e => { const li = e.target.closest('li'); if (li && +li.dataset.i !== hl) { hl = +li.dataset.i; paint(); } });
+  root.setOptions = list => { opts = list; if (!opts.some(o => o.value === value)) value = opts.length ? opts[0].value : null; paint(); };
+  Object.defineProperty(root, 'value', { get: () => value, set: v => { value = v; paint(); } });
+}
+document.addEventListener('mousedown', e => { if (ddOpen && !ddOpen.contains(e.target)) ddOpen.close(); });
+
 let filter = 'all', query = '', shown = [];
 async function scanLibrary() {
   if (!settings.folders.length) { renderLibrary(); return; }
@@ -230,10 +281,12 @@ K.on('scan-progress', n => { $('scanN').textContent = n + ' file controllati'; }
 
 function filtered() {
   const q = query.trim().toLowerCase();
+  const lang = $('lang').value || 'all';
   let list = library.songs.filter(s => {
     if (filter === 'instr' && !s.instrumental) return false;
     if (filter === 'duet' && !s.duet) return false;
     if (filter === 'video' && !s.video) return false;
+    if (lang !== 'all') { const l = songLangs(s); if (lang === '-' ? l.length : !l.includes(lang)) return false; }
     return !q || (s.title + ' ' + s.artist).toLowerCase().includes(q);
   });
   const sort = $('sort').value;
@@ -248,6 +301,7 @@ function renderLibrary() {
   $('libEmpty').hidden = has || !$('scanning').hidden;
   $('grid').hidden = !has;
   if (!has) return;
+  refreshLangOptions();
   shown = filtered();
   $('libCount').textContent = shown.length === library.songs.length ? `(${shown.length})` : `(${shown.length} di ${library.songs.length})`;
   const grid = $('grid'); grid.textContent = '';
@@ -281,6 +335,34 @@ $('grid').addEventListener('focusin', e => { const c = e.target.closest('.card')
 $('grid').addEventListener('mouseover', e => { const c = e.target.closest('.card'); if (c) schedulePreview(shown[+c.dataset.i]); });
 $('search').addEventListener('input', e => { query = e.target.value; renderLibrary(); });
 $('sort').addEventListener('change', renderLibrary);
+/* ---- lingue ---- */
+const LANG_IT = { italian: 'Italiano', italiano: 'Italiano', english: 'Inglese', inglese: 'Inglese', spanish: 'Spagnolo', español: 'Spagnolo', espanol: 'Spagnolo',
+  french: 'Francese', français: 'Francese', francais: 'Francese', german: 'Tedesco', deutsch: 'Tedesco', portuguese: 'Portoghese', português: 'Portoghese',
+  neapolitan: 'Napoletano', napoletano: 'Napoletano', japanese: 'Giapponese', korean: 'Coreano', chinese: 'Cinese', russian: 'Russo', polish: 'Polacco',
+  dutch: 'Olandese', swedish: 'Svedese', norwegian: 'Norvegese', danish: 'Danese', finnish: 'Finlandese', greek: 'Greco', turkish: 'Turco', latin: 'Latino',
+  romanian: 'Rumeno', hungarian: 'Ungherese', czech: 'Ceco', croatian: 'Croato', albanian: 'Albanese', arabic: 'Arabo', hindi: 'Hindi', catalan: 'Catalano',
+  sardinian: 'Sardo', sicilian: 'Siciliano', instrumental: 'Strumentale' };
+// "English, Italian" o "English/Italian" valgono per entrambe le lingue
+function songLangs(s) {
+  const raw = String(s.language || '').split(/[,/;&+]| e | and /i).map(x => x.trim()).filter(Boolean);
+  return raw.map(x => LANG_IT[x.toLowerCase()] || x.charAt(0).toUpperCase() + x.slice(1).toLowerCase());
+}
+function refreshLangOptions() {
+  if (!$('lang').setOptions) return;
+  const count = new Map(); let none = 0;
+  for (const s of library.songs) { const l = songLangs(s); if (!l.length) none++; for (const x of new Set(l)) count.set(x, (count.get(x) || 0) + 1); }
+  const coll = new Intl.Collator('it', { sensitivity: 'base' });
+  const list = [{ value: 'all', label: 'Tutte le lingue' }];
+  [...count.entries()].sort((x, y) => y[1] - x[1] || coll.compare(x[0], y[0])).forEach(([l, n]) => list.push({ value: l, label: l, count: n }));
+  if (none && count.size) list.push({ value: '-', label: 'Lingua non indicata', count: none });
+  $('lang').setOptions(list);
+  $('lang').hidden = count.size === 0;
+}
+makeDropdown($('sort'), 'Ordina');
+$('sort').setOptions([{ value: 'title', label: 'Per titolo' }, { value: 'artist', label: 'Per artista' }, { value: 'new', label: 'Ultime aggiunte' }]);
+makeDropdown($('lang'), 'Lingua');
+$('lang').addEventListener('change', renderLibrary);
+
 $('filters').addEventListener('click', e => {
   const c = e.target.closest('[data-f]'); if (!c) return;
   filter = c.dataset.f;
@@ -326,7 +408,8 @@ async function openSheet(s, opts = {}) {
   sheetSong = s;
   $('shCover').src = s.url.cover || ''; $('shCover').style.visibility = s.url.cover ? 'visible' : 'hidden';
   $('shTitle').textContent = s.title;
-  $('shArtist').textContent = [s.artist, s.year].filter(Boolean).join(' - ');
+  const ar = $('shArtist'); ar.textContent = s.artist || '';
+  if (s.year) ar.append(el('span', 'year', (s.artist ? '·  ' : '') + s.year));
   const rec = $('shRecords'); rec.textContent = '';
   const list = scores[s.id] || [];
   if (!list.length) rec.append(el('li', 'muted', 'Ancora nessuno. Il primo record è tuo!'));

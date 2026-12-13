@@ -18,6 +18,7 @@ AVVIO
    serve per collegare i telefoni come microfono.
 
 CANZONI
+- Nella libreria puoi filtrare per lingua (menu "Tutte le lingue") e scegliere l'ordine.
 - Per cambiare titolo, artista, anno, lingua, genere o copertina: nella libreria clicca la
   canzone con la rotellina del mouse (oppure selezionala e premi E). Le modifiche finiscono nel file .txt (valgono anche in UltraStar Deluxe);
   la prima volta viene salvata una copia di sicurezza del file originale (.txt.bak).
