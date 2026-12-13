@@ -74,7 +74,7 @@
 .count .chip { cursor: pointer; font-size: 16px; padding: 8px 16px; min-height: 40px; }
 .count .chip.on { background: var(--pink); color: #fff; box-shadow: var(--glow-pink); }
 .slots { display: grid; gap: 10px; }
-.slot { display: grid; grid-template-columns: 14px minmax(100px, 1fr) minmax(140px, 1.4fr) auto; gap: 10px; align-items: center; }
+.slot { display: grid; grid-template-columns: 14px minmax(120px, 1fr) minmax(140px, 1.3fr) auto; gap: 10px; align-items: center; }
 .slot .dot { width: 14px; height: 14px; border-radius: 50%; background: currentColor; box-shadow: 0 0 12px currentColor; }
 .slot input, .slot select { min-height: 44px; font-size: 16px; }
 .records ol { margin: 8px 0 0; padding-left: 22px; display: grid; gap: 6px; }
@@ -212,7 +212,7 @@ body:has(.queuebox.onhome:not([hidden])) #toast { bottom: auto; top: 4vh; }
 .dd.open .dd-btn::after { transform: translateY(-25%) rotate(-135deg); }
 .dd-btn:hover { border-color: rgba(34, 228, 255, .5); }
 .dd-btn:focus-visible, .dd.open .dd-btn { outline: none; border-color: var(--cyan); box-shadow: var(--glow-cyan); }
-.dd-menu { position: absolute; z-index: 40; top: calc(100% + 8px); right: 0; min-width: 100%; max-height: 60vh; overflow-y: auto; margin: 0; padding: 6px; list-style: none;
+.dd-menu { position: fixed; z-index: 60; max-height: 60vh; overflow-y: auto; margin: 0; padding: 6px; list-style: none;
   background: rgba(18, 7, 36, .97); border: 1px solid rgba(255, 43, 214, .35); border-radius: 16px; box-shadow: 0 20px 50px rgba(0, 0, 0, .6), 0 0 26px rgba(255, 43, 214, .22); backdrop-filter: blur(12px);
   animation: ddIn .12s ease-out; }
 @keyframes ddIn { from { opacity: 0; transform: translateY(-6px); } }
@@ -228,3 +228,78 @@ body:has(.queuebox.onhome:not([hidden])) #toast { bottom: auto; top: 4vh; }
 #library .libhead #search { flex: 1 1 140px; min-width: 120px; }
 #library .libhead .filters, #library .libhead .btn, #library .libhead h2 { flex: none; }
 #library .dd-btn { min-width: 0; }
+
+/* ---------- posti nella scheda: menu a tendina ---------- */
+.slot .dd-btn { min-height: 44px; width: 100%; font-size: 16px; padding-left: 14px; padding-right: 38px; color: inherit; }
+.slot .dd-btn .dd-txt { overflow: hidden; text-overflow: ellipsis; }
+.slot .dd-menu { color: var(--ink); }
+.slot .dd-menu li { font-size: 16px; }
+
+/* ---------- cantanti ---------- */
+.grow { flex: 1; }
+.singers { flex: 1; overflow-y: auto; padding: 32px 3vw 60px; }
+.singergrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 18px; }
+.singers .empty { max-width: 640px; }
+.avatar { --sz: 64px; width: var(--sz); height: var(--sz); flex: none; border-radius: 50%; display: grid; place-items: center; font: 800 calc(var(--sz) * .42) Unbounded, sans-serif; color: #fff;
+  background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--pc) 55%, #fff 0%), color-mix(in srgb, var(--pc) 30%, #12052a)); border: 3px solid var(--pc);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--pc) 70%, transparent), inset 0 0 18px color-mix(in srgb, var(--pc) 40%, transparent); text-shadow: 0 0 12px var(--pc); }
+.scard { display: flex; gap: 18px; align-items: center; text-align: left; padding: 18px 20px; border-radius: 20px; border: 2px solid var(--line); background: rgba(20, 8, 40, .82); backdrop-filter: blur(12px); cursor: pointer; transition: border-color .15s, box-shadow .15s, transform .15s; }
+.scard:hover, .scard:focus-visible { outline: none; border-color: var(--pc); box-shadow: 0 0 24px color-mix(in srgb, var(--pc) 45%, transparent); transform: translateY(-2px); }
+.sinfo { display: grid; gap: 4px; flex: 1; }
+.sinfo b { font-size: 22px; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sinfo .lv { color: var(--cyan); font-weight: 600; font-size: 15px; }
+.lvbar { height: 8px; border-radius: 4px; background: rgba(255, 255, 255, .08); overflow: hidden; margin: 4px 0; }
+.lvbar span { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, var(--pink), var(--cyan)); box-shadow: 0 0 10px var(--cyan); }
+
+/* ---------- profilo ---------- */
+.profile { flex: 1; overflow-y: auto; padding: 28px 3vw 60px; display: grid; grid-template-columns: 300px 1fr; gap: 22px; align-items: start; }
+.pside { position: sticky; top: 0; display: grid; gap: 12px; justify-items: center; text-align: center; padding: 28px 22px; }
+.pname { width: 100%; text-align: center; font: 700 24px Unbounded, sans-serif; background: transparent; border: 2px solid transparent; border-radius: 12px; padding: 6px 8px; color: #fff; }
+.pname:hover { border-color: var(--line); }
+.pname:focus { outline: none; border-color: var(--cyan); box-shadow: var(--glow-cyan); background: rgba(10, 4, 22, .7); }
+.plevel { color: var(--cyan); font-weight: 700; font-size: 18px; }
+.pside .lvbar { width: 100%; }
+.pcolors { display: grid; gap: 8px; justify-items: center; margin: 6px 0; }
+.swatches { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.swatch { width: 30px; height: 30px; border-radius: 50%; border: 3px solid transparent; background: var(--k); box-shadow: 0 0 10px var(--k); cursor: pointer; }
+.swatch.on { border-color: #fff; }
+.swatch:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.pmain { display: grid; gap: 22px; min-width: 0; }
+.pmain h3 .muted { font-family: Outfit; font-weight: 400; text-transform: none; letter-spacing: 0; margin-left: 6px; }
+.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.tile { padding: 16px 18px; border-radius: 18px; background: rgba(20, 8, 40, .82); backdrop-filter: blur(12px); border: 1px solid var(--line); display: grid; gap: 2px; }
+.tile b { font: 800 28px Unbounded, sans-serif; line-height: 1.1; }
+.tile span { color: var(--dim); font-size: 15px; }
+.chartbox { position: relative; min-height: 200px; }
+.chartbox canvas { display: block; }
+.chartbox > p { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; }
+.ptip { position: absolute; pointer-events: none; width: 180px; padding: 8px 12px; border-radius: 12px; background: rgba(18, 7, 36, .96); border: 1px solid rgba(34, 228, 255, .4); display: grid; font-size: 14px; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+.ptip b { font-size: 18px; color: #fff; }
+.ptip span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.medals { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.medal { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 14px; background: rgba(255, 255, 255, .03); opacity: .45; }
+.medal .mg { width: 44px; height: 44px; flex: none; border-radius: 50%; display: grid; place-items: center; font: 800 15px Unbounded, sans-serif; border: 2px solid rgba(255,255,255,.25); color: var(--dim); }
+.medal div { display: grid; min-width: 0; }
+.medal b { font-size: 16px; }
+.medal div span { font-size: 13px; color: var(--dim); }
+.medal.on { opacity: 1; background: rgba(255, 176, 46, .08); }
+.medal.on .mg { border-color: var(--amber, #ffb02e); color: #fff3d6; background: radial-gradient(circle at 35% 30%, #ffcf6b, #a65d00); box-shadow: 0 0 16px rgba(255, 176, 46, .55); text-shadow: 0 0 6px rgba(0,0,0,.4); }
+.pcols { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+.plist { margin: 0; padding-left: 0; list-style: none; display: grid; gap: 4px; counter-reset: pl; }
+.plist li { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 12px; }
+.plist li:nth-child(odd) { background: rgba(255, 255, 255, .03); }
+ol.plist li::before { counter-increment: pl; content: counter(pl); width: 22px; color: var(--cyan); font: 800 15px Unbounded, sans-serif; }
+.plist li div { flex: 1; display: grid; min-width: 0; }
+.plist li b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 16px; }
+.plist li div span { color: var(--dim); font-size: 13px; }
+.plist .sc { font-weight: 800; font-variant-numeric: tabular-nums; }
+.plist li.muted { background: none; }
+ol.plist li.muted::before { content: none; }
+
+/* ---------- risultati: livello e medaglie ---------- */
+.rprof { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.rlv { font-size: 14px; font-weight: 700; padding: 4px 12px; border-radius: 999px; border: 1px solid rgba(34, 228, 255, .45); color: var(--cyan); }
+.rlv.up { background: var(--cyan); color: #06121a; box-shadow: var(--glow-cyan); }
+.rmedal { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; padding: 4px 12px 4px 4px; border-radius: 999px; background: rgba(255, 176, 46, .14); color: #ffe2a8; animation: medalIn .5s cubic-bezier(.2,1.6,.4,1) both; }
+@keyframes medalIn { from { opacity: 0; transform: scale(.5); } }
+.rmedal i { font-style: normal; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font: 800 11px Unbounded, sans-serif; background: radial-gradient(circle at 35% 30%, #ffcf6b, #a65d00); color: #fff; }

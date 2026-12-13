@@ -41,6 +41,16 @@ TELEFONO COME MICROFONO
   "Il telefono non si collega?". Quasi sempre e' il firewall di Windows o la rete di casa
   impostata come "Pubblica" (va messa "Privata").
 
+CANTANTI
+- Dal menu iniziale, "Cantanti": un profilo per ogni persona, con livello, medaglie,
+  grafico dei progressi, canzoni migliori e ultime esibizioni.
+- Il profilo nasce da solo la prima volta che qualcuno finisce una canzone con il suo nome
+  (gli ospiti "Giocatore 1", "Giocatore 2"... non lo creano), oppure con "Nuovo cantante".
+- Nella scheda di una canzone scegli chi canta dal menu: Ospite, i cantanti salvati
+  o "+ Nuovo cantante...". Il programma si ricorda chi cantava l'ultima volta.
+- Nel profilo puoi cambiare nome (anche i record delle canzoni passano al nome nuovo),
+  colore, o eliminare il cantante.
+
 CODA DAL TELEFONO (novita' 0.7)
 - Sul telefono, in basso, ci sono tre schede: Microfono, Canzoni e Coda.
 - In "Canzoni" cerchi per titolo o artista e tocchi + per mettere la canzone in coda.

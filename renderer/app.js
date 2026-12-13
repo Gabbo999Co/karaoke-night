@@ -30,6 +30,7 @@ function show(id) {
   document.body.classList.toggle('singing', id === 'sing');
   if (id === 'library') renderLibrary();
   if (id === 'settings') renderSettings();
+  if (id === 'singers') renderSingers();
   if (id !== 'library') stopPreview();
   renderQueue();
   requestAnimationFrame(() => focusFirst());
@@ -74,6 +75,7 @@ function back() {
   if (!$('pause').hidden) { resume(); return; }
   if (!$('sheet').hidden) { closeSheet(); return; }
   if (current === 'sing') { pause(); return; }
+  if (current === 'singer') { show('singers'); return; }
   if (current !== 'home') show('home');
 }
 function handleKey(key, e) {
@@ -248,10 +250,20 @@ function makeDropdown(root, label) {
   const open = () => {
     if (ddOpen && ddOpen !== root) ddOpen.close();
     hl = Math.max(0, opts.findIndex(x => x.value === value)); paint();
+    document.body.append(menu);   // fuori da pannelli che scorrono o sfocano lo sfondo
     menu.hidden = false; root.classList.add('open'); ddOpen = root;
+    // il menu sta sopra a tutto (anche fuori dalle finestre che scorrono), sotto il pulsante o sopra se non c'è spazio
+    const r = btn.getBoundingClientRect(), vh = window.innerHeight, vw = window.innerWidth;
+    Object.assign(menu.style, { position: 'fixed', minWidth: r.width + 'px', maxHeight: '', top: '', bottom: '', left: '', right: '' });
+    const below = vh - r.bottom - 16, above = r.top - 16;
+    if (below >= Math.min(menu.scrollHeight, 260) || below >= above) { menu.style.top = (r.bottom + 8) + 'px'; menu.style.maxHeight = below + 'px'; }
+    else { menu.style.bottom = (vh - r.top + 8) + 'px'; menu.style.maxHeight = above + 'px'; }
+    const mw = Math.max(menu.offsetWidth, r.width);
+    if (r.left + mw > vw - 12) menu.style.right = (vw - r.right) + 'px'; else menu.style.left = r.left + 'px';
     const cur = menu.children[hl]; if (cur) cur.scrollIntoView({ block: 'nearest' });
   };
-  const close = () => { menu.hidden = true; root.classList.remove('open'); if (ddOpen === root) ddOpen = null; btn.focus(); };
+  const close = () => { menu.hidden = true; root.append(menu); root.classList.remove('open'); if (ddOpen === root) ddOpen = null; if (btn.isConnected) btn.focus(); };
+  root.owns = t => root.contains(t) || menu.contains(t);
   root.close = close;
   root.key = key => {
     if (key === 'up' || key === 'down') { hl = (hl + (key === 'down' ? 1 : -1) + opts.length) % opts.length; paint(); const c = menu.children[hl]; if (c) c.scrollIntoView({ block: 'nearest' }); return; }
@@ -265,7 +277,9 @@ function makeDropdown(root, label) {
   root.setOptions = list => { opts = list; if (!opts.some(o => o.value === value)) value = opts.length ? opts[0].value : null; paint(); };
   Object.defineProperty(root, 'value', { get: () => value, set: v => { value = v; paint(); } });
 }
-document.addEventListener('mousedown', e => { if (ddOpen && !ddOpen.contains(e.target)) ddOpen.close(); });
+document.addEventListener('mousedown', e => { if (ddOpen && !ddOpen.owns(e.target)) ddOpen.close(); });
+window.addEventListener('resize', () => { if (ddOpen) ddOpen.close(); });
+document.addEventListener('scroll', e => { if (ddOpen && !ddOpen.owns(e.target)) ddOpen.close(); }, true);
 
 let filter = 'all', query = '', shown = [];
 async function scanLibrary() {
@@ -447,7 +461,9 @@ function buildSlots() {
   slots = [];
   for (let i = 0; i < n; i++) {
     const src = srcs[i] || srcs.find(x => x.kind === 'pc' && (x.id === settings.pcMic)) || srcs[srcs.length - 1];
-    slots.push({ src: src.key, name: src.kind === 'phone' ? src.name : 'Giocatore ' + (i + 1), part: i % 2 });
+    const last = (settings.lastSingers || [])[i];
+    const name = src.kind === 'phone' ? src.name : last && findProfile(last) ? findProfile(last).name : 'Giocatore ' + (i + 1);
+    slots.push({ src: src.key, name, part: i % 2 });
   }
   renderSlots();
 }
@@ -462,17 +478,36 @@ function renderSlots() {
   const box = $('shSlots'); box.textContent = '';
   slots.forEach((sl, i) => {
     const row = el('div', 'slot'); row.style.color = COLORS[i];
-    const name = el('input'); name.type = 'text'; name.className = 'nav'; name.value = sl.name; name.maxLength = 18; name.setAttribute('aria-label', 'Nome giocatore ' + (i + 1));
-    name.addEventListener('input', () => { sl.name = name.value; });
-    const sel = el('select'); sel.className = 'nav'; sel.setAttribute('aria-label', 'Microfono giocatore ' + (i + 1));
-    for (const s of srcs) { const o = el('option', null, s.label); o.value = s.key; sel.append(o); }
+    const guest = 'Giocatore ' + (i + 1);
+    let name;
+    if (sl.typing) {
+      name = el('input'); name.type = 'text'; name.className = 'nav'; name.maxLength = 18; name.placeholder = 'Nome del cantante'; name.setAttribute('aria-label', 'Nome nuovo cantante');
+      const commit = () => { if (!sl.typing) return; sl.typing = false; const v = name.value.trim(); if (v) sl.name = v; renderSlots(); };
+      name.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); commit(); } if (e.key === 'Escape') { e.stopPropagation(); sl.typing = false; renderSlots(); } });
+      name.addEventListener('blur', commit);
+      requestAnimationFrame(() => name.focus());
+    } else {
+      name = el('div', 'dd'); makeDropdown(name, 'Cantante ' + (i + 1));
+      const opts = [{ value: guest, label: 'Ospite' }];
+      for (const p of recentFirst()) opts.push({ value: p.name, label: p.name });
+      if (!isGuestName(sl.name) && !findProfile(sl.name)) opts.splice(1, 0, { value: sl.name, label: sl.name + ' · nuovo' });
+      opts.push({ value: '__new', label: '+ Nuovo cantante…' });
+      name.setOptions(opts);
+      name.value = isGuestName(sl.name) ? guest : (findProfile(sl.name) || { name: sl.name }).name;
+      name.addEventListener('change', () => {
+        if (name.value === '__new') { sl.typing = true; renderSlots(); return; }
+        sl.name = name.value;
+      });
+    }
+    const sel = el('div', 'dd'); makeDropdown(sel, 'Microfono giocatore ' + (i + 1));
+    sel.setOptions(srcs.map(s => ({ value: s.key, label: s.label })));
     if (!srcs.some(s => s.key === sl.src)) sl.src = srcs[srcs.length - 1].key;
     sel.value = sl.src;
-    sel.addEventListener('change', () => { sl.src = sel.value; const s = srcs.find(x => x.key === sel.value); if (s && s.kind === 'phone') { sl.name = s.name; name.value = s.name; } });
+    sel.addEventListener('change', () => { sl.src = sel.value; const s = srcs.find(x => x.key === sel.value); if (s && s.kind === 'phone') { sl.name = s.name; renderSlots(); } });
     row.append(el('span', 'dot'), name, sel);
     if (sheetSong && sheetSong.duet) {
-      const part = el('select'); part.className = 'nav'; part.setAttribute('aria-label', 'Parte del duetto');
-      for (const [v, t] of [[0, 'Parte 1'], [1, 'Parte 2']]) { const o = el('option', null, t); o.value = v; part.append(o); }
+      const part = el('div', 'dd'); makeDropdown(part, 'Parte del duetto');
+      part.setOptions([{ value: 0, label: 'Parte 1' }, { value: 1, label: 'Parte 2' }]);
       part.value = sl.part; part.addEventListener('change', () => { sl.part = +part.value; });
       row.append(part);
     } else row.append(el('span'));
@@ -632,6 +667,259 @@ K.on('update', u => {
 $('updCheck').addEventListener('click', () => K.updateCheck());
 $('updInstall').addEventListener('click', () => { if (!G) K.updateInstall(); });
 
+/* ================= PROFILI CANTANTE ================= */
+// Un profilo nasce da solo la prima volta che qualcuno finisce una canzone con il suo nome
+// ("Giocatore 1", "Giocatore 2"… sono ospiti e non lo creano). Si può anche creare a mano.
+let prof = { list: [], history: [] };
+const PCOLORS = ['#ff2bd6', '#22e4ff', '#b6ff3b', '#ffb02e', '#a26bff', '#ff6b6b', '#3bffc4', '#ffe14d'];
+const isGuestName = n => !n || !String(n).trim() || /^giocatore \d+$/i.test(String(n).trim()) || /^ospite$/i.test(String(n).trim());
+const sameName = (a, b) => String(a || '').trim().toLocaleLowerCase('it') === String(b || '').trim().toLocaleLowerCase('it');
+let profSave = Promise.resolve();
+function saveProfiles() { profSave = profSave.then(() => K.setProfiles(prof)).catch(() => {}); return profSave; }
+function findProfile(name) { return prof.list.find(p => sameName(p.name, name)); }
+function profileById(id) { return prof.list.find(p => p.id === id); }
+function ensureProfile(name) {
+  if (isGuestName(name)) return null;
+  let p = findProfile(name);
+  if (!p) {
+    p = { id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: String(name).trim().slice(0, 18), color: PCOLORS[prof.list.length % PCOLORS.length], created: Date.now() };
+    prof.list.push(p);
+  }
+  return p;
+}
+
+// ---- livelli: ogni canzone vale fino a 100 punti esperienza (punteggio / 100) ----
+const LEVEL_TITLES = [[1, 'Esordiente'], [3, 'Promessa'], [5, 'Voce da palco'], [8, 'Star'], [12, 'Superstar'], [16, 'Leggenda']];
+const xpFor = L => 25 * L * (L - 1);            // esperienza che serve per arrivare al livello L
+function levelOf(xp) {
+  let L = 1; while (xpFor(L + 1) <= xp) L++;
+  const title = LEVEL_TITLES.filter(([n]) => L >= n).pop()[1];
+  return { L, title, from: xpFor(L), to: xpFor(L + 1), xp };
+}
+
+// ---- medaglie ----
+const nightOf = d => { const x = new Date(d - 6 * 3600e3); return x.getFullYear() + '-' + x.getMonth() + '-' + x.getDate(); };
+const MEDALS = [
+  { id: 'first', g: '1', name: 'Prima volta', desc: 'Canta la tua prima canzone', test: S => S.n >= 1 },
+  { id: 'ten', g: '10', name: 'Habitué', desc: 'Canta 10 canzoni', test: S => S.n >= 10 },
+  { id: 'fifty', g: '50', name: 'Instancabile', desc: 'Canta 50 canzoni', test: S => S.n >= 50 },
+  { id: 'hundred', g: '100', name: 'Centenario', desc: 'Canta 100 canzoni', test: S => S.n >= 100 },
+  { id: 'good', g: '♪', name: 'Intonato', desc: 'Fai almeno 7.000 punti', test: S => S.best >= 7000 },
+  { id: 'star', g: '★', name: 'Superstar', desc: 'Fai almeno 9.000 punti', test: S => S.best >= 9000 },
+  { id: 'perfect', g: '✓', name: 'Perfezionista', desc: '10 frasi perfette nella stessa canzone', test: S => S.maxPerfect >= 10 },
+  { id: 'fire', g: '×10', name: 'In fiamme', desc: 'Combo ×10', test: S => S.maxCombo >= 10 },
+  { id: 'gold', g: '◆', name: 'Re Mida', desc: '5 note d\'oro nella stessa canzone', test: S => S.maxGold >= 5 },
+  { id: 'duet', g: '♫', name: 'In coppia', desc: 'Canta un duetto con qualcuno', test: S => S.duets >= 1 },
+  { id: 'win', g: '♛', name: 'Vincitore', desc: 'Vinci una sfida con altri cantanti', test: S => S.wins >= 1 },
+  { id: 'poly', g: '3', name: 'Poliglotta', desc: 'Canta in 3 lingue diverse', test: S => S.langs.size >= 3 },
+  { id: 'night', g: '☾', name: 'Maratoneta', desc: '5 canzoni nella stessa serata', test: S => S.maxNight >= 5 },
+  { id: 'record', g: '#1', name: 'Numero uno', desc: 'Primo posto nei record di una canzone', test: S => S.records >= 1 },
+];
+function profileStats(p) {
+  const h = prof.history.filter(x => x.p === p.id);
+  const S = { h, n: h.length, sum: 0, best: 0, bestSong: null, maxPerfect: 0, maxCombo: 0, maxGold: 0, duets: 0, wins: 0, langs: new Set(), maxNight: 0, records: 0, perfectTot: 0, goldTot: 0, secs: 0 };
+  const nights = new Map();
+  for (const x of h) {
+    S.sum += x.sc; S.perfectTot += x.pf || 0; S.goldTot += x.gd || 0; S.secs += x.len || 0;
+    if (x.sc > S.best) { S.best = x.sc; S.bestSong = x; }
+    S.maxPerfect = Math.max(S.maxPerfect, x.pf || 0); S.maxCombo = Math.max(S.maxCombo, x.cb || 0); S.maxGold = Math.max(S.maxGold, x.gd || 0);
+    if (x.duet && x.np >= 2) S.duets++;
+    if (x.win ?? (x.np >= 2 && x.rk === 1)) S.wins++;
+    for (const l of x.l || []) S.langs.add(l);
+    const k = nightOf(x.d); nights.set(k, (nights.get(k) || 0) + 1);
+  }
+  for (const v of nights.values()) S.maxNight = Math.max(S.maxNight, v);
+  for (const list of Object.values(scores)) if (list[0] && sameName(list[0].name, p.name)) S.records++;
+  S.avg = S.n ? Math.round(S.sum / S.n) : 0;
+  S.level = levelOf(Math.round(S.sum / 100));
+  S.medals = new Set(MEDALS.filter(m => m.test(S)).map(m => m.id));
+  return S;
+}
+
+// chiamata a fine canzone: salva l'esibizione e restituisce cosa è cambiato (livello, medaglie nuove)
+function recordPerformances(song, res, lenSec) {
+  const out = new Map();
+  const np = res.filter(r => r.score > 0).length;
+  res.forEach((r, i) => {
+    if (r.score <= 0) return;
+    const before = findProfile(r.name);
+    const S0 = before ? profileStats(before) : null;
+    const p = ensureProfile(r.name);
+    if (!p) return;
+    prof.history.push({ p: p.id, s: song.id, t: song.title, a: song.artist, l: songLangs(song), sc: r.score, pf: r.perfect, cb: r.combo, gd: r.golds,
+      rk: i + 1, np, win: np >= 2 && i === 0 && res.slice(1).every(o => r.score > o.score), duet: !!song.duet, len: Math.round(lenSec || 0), d: Date.now() });
+    const S1 = profileStats(p);
+    out.set(r.name, {
+      profile: p, level: S1.level,
+      levelUp: S0 && S1.level.L > S0.level.L,
+      medals: MEDALS.filter(m => S1.medals.has(m.id) && !(S0 && S0.medals.has(m.id))),
+    });
+  });
+  saveProfiles();
+  return out;
+}
+
+// ---- disegno ----
+function avatar(p, size) {
+  const a = el('span', 'avatar'); a.style.setProperty('--pc', p.color); if (size) a.style.setProperty('--sz', size + 'px');
+  a.textContent = (p.name.trim()[0] || '?').toUpperCase();
+  return a;
+}
+function levelBar(lv) {
+  const wrap = el('div', 'lvbar');
+  const fill = el('span'); fill.style.width = Math.max(3, Math.min(100, (lv.xp - lv.from) / (lv.to - lv.from) * 100)) + '%';
+  wrap.append(fill);
+  return wrap;
+}
+const fmtN = n => Math.round(n).toLocaleString('it-IT');
+function recentFirst() {
+  const last = new Map();
+  for (const x of prof.history) last.set(x.p, Math.max(last.get(x.p) || 0, x.d));
+  return [...prof.list].sort((a, b) => (last.get(b.id) || b.created) - (last.get(a.id) || a.created));
+}
+function renderSingers() {
+  const grid = $('singerGrid'); grid.textContent = '';
+  const list = recentFirst();
+  $('singersEmpty').hidden = list.length > 0;
+  for (const p of list) {
+    const S = profileStats(p);
+    const b = el('button', 'scard nav'); b.dataset.id = p.id; b.style.setProperty('--pc', p.color);
+    const info = el('div', 'sinfo');
+    info.append(el('b', null, p.name), el('span', 'lv', `Livello ${S.level.L} · ${S.level.title}`), levelBar(S.level),
+      el('span', 'muted small', S.n ? `${S.n} ${S.n === 1 ? 'canzone' : 'canzoni'} · media ${fmtN(S.avg)} · ${S.medals.size} ${S.medals.size === 1 ? 'medaglia' : 'medaglie'}` : 'Non ha ancora cantato'));
+    b.append(avatar(p, 74), info);
+    grid.append(b);
+  }
+}
+$('singerGrid').addEventListener('click', e => { const c = e.target.closest('.scard'); if (c) openSinger(c.dataset.id); });
+$('newSinger').addEventListener('click', () => {
+  let n = 1; while (findProfile('Cantante ' + n)) n++;
+  const p = ensureProfile('Cantante ' + n); saveProfiles();
+  openSinger(p.id, true);
+});
+
+let singerId = null, delArmed = 0;
+function openSinger(id, rename) {
+  singerId = id; delArmed = 0;
+  show('singer');
+  renderSinger();
+  if (rename) requestAnimationFrame(() => { $('spName').focus(); $('spName').select(); });
+}
+function renderSinger() {
+  const p = profileById(singerId); if (!p) { show('singers'); return; }
+  const S = profileStats(p);
+  const av = $('spAvatar'); av.replaceWith(Object.assign(avatar(p, 150), { id: 'spAvatar' }));
+  $('spName').value = p.name;
+  $('spLevel').textContent = `Livello ${S.level.L} · ${S.level.title}`;
+  $('spBar').replaceWith(Object.assign(levelBar(S.level), { id: 'spBar' }));
+  $('spXp').textContent = `${fmtN(S.level.xp - S.level.from)} / ${fmtN(S.level.to - S.level.from)} punti esperienza per il livello ${S.level.L + 1}`;
+  const cols = $('spColors'); cols.textContent = '';
+  for (const c of PCOLORS) {
+    const b = el('button', 'swatch nav' + (c === p.color ? ' on' : '')); b.style.setProperty('--k', c); b.setAttribute('aria-label', 'Colore');
+    b.addEventListener('click', () => { p.color = c; saveProfiles(); renderSinger(); });
+    cols.append(b);
+  }
+  $('spDelete').textContent = 'Elimina cantante';
+  // numeri
+  const tiles = $('spTiles'); tiles.textContent = '';
+  const mins = Math.round(S.secs / 60);
+  for (const [v, t] of [[fmtN(S.n), S.n === 1 ? 'canzone cantata' : 'canzoni cantate'], [fmtN(S.avg), 'punteggio medio'], [fmtN(S.best), 'punteggio migliore'],
+    [fmtN(S.records), S.records === 1 ? 'record' : 'record'], [fmtN(S.perfectTot), 'frasi perfette'], [mins >= 60 ? (mins / 60).toFixed(1).replace('.', ',') + ' h' : mins + ' min', 'tempo sul palco']]) {
+    const d = el('div', 'tile'); d.append(el('b', null, v), el('span', null, t)); tiles.append(d);
+  }
+  // medaglie
+  const mg = $('spMedals'); mg.textContent = '';
+  $('spMedalCount').textContent = `${S.medals.size} di ${MEDALS.length}`;
+  for (const m of MEDALS) {
+    const on = S.medals.has(m.id);
+    const d = el('div', 'medal' + (on ? ' on' : '')); d.title = m.desc;
+    d.append(el('span', 'mg', m.g)); const tx = el('div'); tx.append(el('b', null, m.name), el('span', null, m.desc)); d.append(tx);
+    mg.append(d);
+  }
+  // canzoni migliori
+  const bestBy = new Map();
+  for (const x of S.h) { const k = x.s; if (!bestBy.has(k) || bestBy.get(k).sc < x.sc) bestBy.set(k, x); }
+  const top = [...bestBy.values()].sort((a, b) => b.sc - a.sc).slice(0, 6);
+  const tl = $('spTop'); tl.textContent = '';
+  if (!top.length) tl.append(el('li', 'muted', 'Ancora nessuna canzone.'));
+  for (const x of top) { const li = el('li'); const t = el('div'); t.append(el('b', null, x.t), el('span', null, x.a)); li.append(t, el('span', 'sc', fmtN(x.sc))); tl.append(li); }
+  // ultime esibizioni
+  const rl = $('spRecent'); rl.textContent = '';
+  const recent = S.h.slice(-8).reverse();
+  if (!recent.length) rl.append(el('li', 'muted', 'Qui compariranno le ultime canzoni cantate.'));
+  for (const x of recent) {
+    const li = el('li'); const t = el('div');
+    t.append(el('b', null, x.t), el('span', null, new Date(x.d).toLocaleDateString('it-IT', { day: 'numeric', month: 'short' }) + (x.np >= 2 ? ` · ${x.rk}° su ${x.np}` : '')));
+    li.append(t, el('span', 'sc', fmtN(x.sc))); rl.append(li);
+  }
+  drawProgress(S.h.slice(-30));
+}
+// grafico dei progressi: ultime 30 canzoni, una sola serie
+let progPts = [];
+function drawProgress(h) {
+  const cv = $('spChart'), box = cv.parentElement;
+  const W = box.clientWidth, H = 200, dpr = window.devicePixelRatio || 1;
+  cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  $('spChartEmpty').hidden = h.length >= 2;
+  progPts = [];
+  const L = 46, R = 14, T = 12, B = 26, pw = W - L - R, ph = H - T - B;
+  g.font = '13px Outfit, sans-serif'; g.textBaseline = 'middle';
+  for (const v of [0, 2500, 5000, 7500, 10000]) {
+    const y = T + ph - v / 10000 * ph;
+    g.strokeStyle = 'rgba(190,150,255,.14)'; g.lineWidth = 1; g.beginPath(); g.moveTo(L, Math.round(y) + .5); g.lineTo(W - R, Math.round(y) + .5); g.stroke();
+    g.fillStyle = 'rgba(185,172,223,.8)'; g.textAlign = 'right'; g.fillText(v ? (v / 1000) + 'k' : '0', L - 8, y);
+  }
+  if (h.length < 2) return;
+  const x = i => L + (h.length === 1 ? pw / 2 : i / (h.length - 1) * pw);
+  const y = v => T + ph - Math.max(0, Math.min(10000, v)) / 10000 * ph;
+  // area sotto la linea, leggerissima
+  const grad = g.createLinearGradient(0, T, 0, T + ph); grad.addColorStop(0, 'rgba(34,228,255,.22)'); grad.addColorStop(1, 'rgba(34,228,255,0)');
+  g.beginPath(); h.forEach((p, i) => i ? g.lineTo(x(i), y(p.sc)) : g.moveTo(x(i), y(p.sc))); g.lineTo(x(h.length - 1), T + ph); g.lineTo(x(0), T + ph); g.closePath(); g.fillStyle = grad; g.fill();
+  g.beginPath(); h.forEach((p, i) => i ? g.lineTo(x(i), y(p.sc)) : g.moveTo(x(i), y(p.sc)));
+  g.strokeStyle = '#22e4ff'; g.lineWidth = 2; g.lineJoin = 'round'; g.shadowColor = '#22e4ff'; g.shadowBlur = 10; g.stroke(); g.shadowBlur = 0;
+  h.forEach((p, i) => {
+    const px = x(i), py = y(p.sc);
+    progPts.push({ x: px, y: py, p });
+    g.beginPath(); g.arc(px, py, 4, 0, Math.PI * 2); g.fillStyle = '#22e4ff'; g.fill(); g.lineWidth = 2; g.strokeStyle = '#12052a'; g.stroke();
+  });
+  g.fillStyle = 'rgba(185,172,223,.8)'; g.textAlign = 'left'; g.fillText('meno recenti', L, H - 9); g.textAlign = 'right'; g.fillText('ultima', W - R, H - 9);
+}
+$('spChart').addEventListener('mousemove', e => {
+  const r = e.target.getBoundingClientRect(), mx = e.clientX - r.left;
+  let best = null, bd = 40;
+  for (const q of progPts) { const d = Math.abs(q.x - mx); if (d < bd) { bd = d; best = q; } }
+  const tip = $('spTip');
+  if (!best) { tip.hidden = true; return; }
+  tip.hidden = false; tip.textContent = '';
+  tip.append(el('b', null, fmtN(best.p.sc)), el('span', null, best.p.t), el('span', 'muted', new Date(best.p.d).toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' })));
+  tip.style.left = Math.min(r.width - 180, Math.max(0, best.x - 80)) + 'px'; tip.style.top = Math.max(0, best.y - 78) + 'px';
+});
+$('spChart').addEventListener('mouseleave', () => { $('spTip').hidden = true; });
+
+function renameSinger() {
+  const p = profileById(singerId); if (!p) return;
+  const v = $('spName').value.trim().slice(0, 18);
+  if (!v || v === p.name) { $('spName').value = p.name; return; }
+  if (isGuestName(v)) { toast('"Giocatore 1", "Giocatore 2"… e "Ospite" sono nomi per gli ospiti: scegline un altro.'); $('spName').value = p.name; return; }
+  const other = findProfile(v);
+  if (other && other !== p) { toast(`Esiste già un cantante che si chiama ${other.name}.`); $('spName').value = p.name; return; }
+  // i record delle canzoni sono salvati per nome: li porto sul nome nuovo
+  for (const list of Object.values(scores)) for (const r of list) if (sameName(r.name, p.name)) r.name = v;
+  K.setScores(scores);
+  p.name = v; saveProfiles(); renderSinger(); toast('Nome cambiato.');
+}
+$('spName').addEventListener('change', renameSinger);
+$('spName').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
+$('spDelete').addEventListener('click', () => {
+  const p = profileById(singerId); if (!p) return;
+  if (Date.now() - delArmed > 4000) { delArmed = Date.now(); $('spDelete').textContent = 'Premi di nuovo per eliminare'; setTimeout(() => { if ($('spDelete')) $('spDelete').textContent = 'Elimina cantante'; }, 4000); return; }
+  prof.list = prof.list.filter(x => x !== p);
+  prof.history = prof.history.filter(x => x.p !== p.id);
+  saveProfiles(); toast(`${p.name} eliminato. I suoi record nelle canzoni restano.`);
+  show('singers');
+});
+
 /* ================= CANTO ================= */
 /* ================= MOTORE AUDIO =================
    Base, voce guida e canzone originale vengono caricate in memoria e suonate insieme con un unico
@@ -742,6 +1030,7 @@ async function startSong(song, slotList, guide) {
   clearTimeout(loading); $('toast').hidden = true;
   const master = player;
   G = { song, S, players, master, mode, guide: g, ended: false, startAt: S.start || 0, shownLines: {} };
+  if (!song.isTest) { settings.lastSingers = slotList.map(s => isGuestName(s.name) ? null : s.name); saveSettings(); }
   applyGuide();
   player.onended = finishSong;
 
@@ -1277,6 +1566,8 @@ async function finishSong() {
   list.sort((a, b) => b.score - a.score);
   scores[G.song.id] = list.slice(0, 10);
   K.setScores(scores);
+  const lastNote = G.S.tracks.reduce((m, t) => Math.max(m, t.notes.length ? t.notes[t.notes.length - 1].t1 : 0), 0);
+  const prog = recordPerformances(G.song, res, (lastNote - (G.startAt || 0)) / 1000);
   $('rSong').textContent = G.S.artist + ' – ' + G.S.title;
   const box = $('rList'); box.textContent = '';
   res.forEach((r, i) => {
@@ -1287,6 +1578,13 @@ async function finishSong() {
     const stars = Math.round(r.score / 2000);
     mid.append(nm, el('div', 'rt', Engine.rating(r.score)), el('div', 'stars', '★'.repeat(stars) + '☆'.repeat(5 - stars)),
       el('div', 'rstats', `Frasi perfette ${r.perfect}  ·  Combo migliore ×${r.combo}  ·  Note d'oro ${r.golds}`));
+    const pg = prog.get(r.name);
+    if (pg) {
+      const pr = el('div', 'rprof');
+      pr.append(el('span', 'rlv' + (pg.levelUp ? ' up' : ''), pg.levelUp ? `Sale al livello ${pg.level.L} · ${pg.level.title}!` : `Livello ${pg.level.L} · ${pg.level.title}`));
+      for (const m of pg.medals) { const c = el('span', 'rmedal'); c.append(el('i', null, m.g), document.createTextNode('Nuova medaglia: ' + m.name)); pr.append(c); }
+      mid.append(pr);
+    }
     const sc = el('div', 'sc', '0');
     row.append(el('div', 'pos', String(i + 1)), mid, sc);
     box.append(row);
@@ -1612,6 +1910,7 @@ $('quitBtn').addEventListener('click', () => K.quit());
     saveSettings();
   }
   scores = await K.getScores();
+  { const pr = await K.getProfiles(); prof = { list: Array.isArray(pr && pr.list) ? pr.list : [], history: Array.isArray(pr && pr.history) ? pr.history : [] }; }
   const cached = await K.cachedLibrary();
   if (cached && cached.songs && JSON.stringify(cached.folders) === JSON.stringify(settings.folders)) library = cached;
   renderPhones();

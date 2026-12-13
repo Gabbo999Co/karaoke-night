@@ -17,6 +17,7 @@
     <p class="tag">Le tue canzoni UltraStar, la tua festa.</p>
     <nav class="menu">
       <button class="btn hot nav big" data-go="library">Canta</button>
+      <button class="btn nav" data-go="singers">Cantanti</button>
       <button class="btn nav" data-go="settings">Impostazioni</button>
       <button class="btn nav" id="quitBtn">Esci</button>
     </nav>
@@ -60,6 +61,55 @@
 </section>
 
 <!-- IMPOSTAZIONI -->
+<section id="singers" class="screen" hidden>
+  <header class="libhead">
+    <button class="btn icon nav" data-go="home" aria-label="Indietro">←</button>
+    <h2>Cantanti</h2>
+    <span class="grow"></span>
+    <button class="btn hot small nav" id="newSinger">Nuovo cantante</button>
+  </header>
+  <div class="singers">
+    <div id="singerGrid" class="singergrid"></div>
+    <div id="singersEmpty" class="panel box empty" hidden>
+      <h3>Ancora nessun cantante</h3>
+      <p>Il profilo di un cantante nasce da solo la prima volta che finisce una canzone con il suo nome (gli ospiti "Giocatore 1", "Giocatore 2"… non lo creano). Puoi anche crearlo subito con "Nuovo cantante".</p>
+    </div>
+  </div>
+</section>
+
+<section id="singer" class="screen" hidden>
+  <header class="libhead">
+    <button class="btn icon nav" data-go="singers" aria-label="Indietro">←</button>
+    <h2>Profilo</h2>
+  </header>
+  <div class="profile">
+    <aside class="panel pside">
+      <span id="spAvatar"></span>
+      <input id="spName" class="nav pname" maxlength="18" aria-label="Nome del cantante">
+      <div id="spLevel" class="plevel"></div>
+      <div id="spBar"></div>
+      <div id="spXp" class="muted small"></div>
+      <div class="pcolors"><span class="muted small">Colore</span><div id="spColors" class="swatches"></div></div>
+      <button class="btn small nav" id="spDelete">Elimina cantante</button>
+    </aside>
+    <div class="pmain">
+      <div id="spTiles" class="tiles"></div>
+      <div class="panel box">
+        <h3>Progressi <span class="muted small">ultime 30 canzoni</span></h3>
+        <div class="chartbox"><canvas id="spChart"></canvas><div id="spTip" class="ptip" hidden></div><p id="spChartEmpty" class="muted">Il grafico compare dopo almeno 2 canzoni.</p></div>
+      </div>
+      <div class="panel box">
+        <h3>Medaglie <span id="spMedalCount" class="muted small"></span></h3>
+        <div id="spMedals" class="medals"></div>
+      </div>
+      <div class="pcols">
+        <div class="panel box"><h3>Canzoni migliori</h3><ol id="spTop" class="plist"></ol></div>
+        <div class="panel box"><h3>Ultime esibizioni</h3><ul id="spRecent" class="plist"></ul></div>
+      </div>
+    </div>
+  </div>
+</section>
+
 <section id="settings" class="screen" hidden>
   <header class="libhead">
     <button class="btn icon nav" data-go="home" aria-label="Indietro">←</button>

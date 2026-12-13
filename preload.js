@@ -7,6 +7,8 @@ contextBridge.exposeInMainWorld('karaoke', {
   setSettings: s => ipcRenderer.invoke('settings:set', s),
   getScores: () => ipcRenderer.invoke('scores:get'),
   setScores: s => ipcRenderer.invoke('scores:set', s),
+  getProfiles: () => ipcRenderer.invoke('profiles:get'),
+  setProfiles: s => ipcRenderer.invoke('profiles:set', s),
   cachedLibrary: () => ipcRenderer.invoke('library:cached'),
   pickFolder: () => ipcRenderer.invoke('folder:pick'),
   scan: folders => ipcRenderer.invoke('library:scan', folders),

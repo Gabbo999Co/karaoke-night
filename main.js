@@ -18,6 +18,7 @@ if (process.env.KN_TEST) {
 const DATA = () => app.getPath('userData');
 const SETTINGS_FILE = () => path.join(DATA(), 'impostazioni.json');
 const SCORES_FILE = () => path.join(DATA(), 'record.json');
+const PROFILES_FILE = () => path.join(DATA(), 'cantanti.json');
 const LIBRARY_FILE = () => path.join(DATA(), 'libreria.json');
 
 // ---------- utilità file ----------
@@ -268,6 +269,8 @@ app.whenReady().then(() => {
   ipcMain.handle('settings:set', (e, s) => writeJson(SETTINGS_FILE(), s));
   ipcMain.handle('scores:get', () => readJson(SCORES_FILE(), {}));
   ipcMain.handle('scores:set', (e, s) => writeJson(SCORES_FILE(), s));
+  ipcMain.handle('profiles:get', () => readJson(PROFILES_FILE(), { list: [], history: [] }));
+  ipcMain.handle('profiles:set', (e, s) => writeJson(PROFILES_FILE(), s));
   ipcMain.handle('library:cached', () => readJson(LIBRARY_FILE(), null));
   ipcMain.handle('folder:pick', async () => {
     const r = await dialog.showOpenDialog(win, { title: 'Scegli la cartella delle canzoni', properties: ['openDirectory'] });
