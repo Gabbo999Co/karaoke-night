@@ -18,5 +18,5 @@ Istruzioni complete in [Leggimi.txt](Leggimi.txt).
 
 ## Pubblicare una versione nuova
 
-Scheda **Actions** > **Pubblica versione** > **Run workflow**. GitHub crea l'installer e la release;
-i programmi già installati si aggiornano da soli.
+È automatico: ogni modifica caricata su `main` crea l'installer e la release (scheda **Actions**).
+I programmi già installati si aggiornano da soli.

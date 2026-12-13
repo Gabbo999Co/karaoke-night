@@ -1,4 +1,4 @@
-KARAOKE NIGHT - versione 0.7.2
+KARAOKE NIGHT - versione 0.7
 ==========================
 
 INSTALLAZIONE (novita' 0.7)
