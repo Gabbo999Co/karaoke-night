@@ -1,7 +1,7 @@
 {
   "name": "karaoke-night",
   "productName": "Karaoke Night",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "Karaoke che legge le canzoni UltraStar",
   "main": "main.js",
   "scripts": {

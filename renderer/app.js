@@ -267,6 +267,16 @@ function renderLibrary() {
 }
 const initials = s => (s.title || '?').split(/\s+/).slice(0, 2).map(w => w[0] || '').join('').toUpperCase();
 $('grid').addEventListener('click', e => { const c = e.target.closest('.card'); if (c) openSheet(shown[+c.dataset.i]); });
+// rotellina del mouse (o tasto E sulla canzone selezionata): modifica titolo, artista, copertina…
+$('grid').addEventListener('mousedown', e => { if (e.button === 1 && e.target.closest('.card')) e.preventDefault(); });
+$('grid').addEventListener('auxclick', e => {
+  const c = e.target.closest('.card');
+  if (c && e.button === 1) { e.preventDefault(); stopPreview(); openEdit(shown[+c.dataset.i]); }
+});
+$('grid').addEventListener('keydown', e => {
+  const c = e.target.closest('.card');
+  if (c && (e.key === 'e' || e.key === 'E') && !e.ctrlKey && !e.altKey) { e.preventDefault(); stopPreview(); openEdit(shown[+c.dataset.i]); }
+});
 $('grid').addEventListener('focusin', e => { const c = e.target.closest('.card'); if (c) schedulePreview(shown[+c.dataset.i]); });
 $('grid').addEventListener('mouseover', e => { const c = e.target.closest('.card'); if (c) schedulePreview(shown[+c.dataset.i]); });
 $('search').addEventListener('input', e => { query = e.target.value; renderLibrary(); });
@@ -386,8 +396,10 @@ $('shGo').addEventListener('click', () => startSong(sheetSong, slots.map(s => ({
 
 /* ================= MODIFICA DEI DATI DELLA CANZONE ================= */
 let editCover = null;   // null = invariata, '' = togli, percorso = nuova immagine
-function openEdit() {
-  const s = sheetSong; if (!s || s.isTest) return;
+let editSong = null;
+function openEdit(s) {
+  if (!s || s.isTest) return;
+  editSong = s;
   $('eTitle').value = s.title || ''; $('eArtist').value = s.artist || '';
   $('eYear').value = s.year || ''; $('eLang').value = s.language || ''; $('eGenre').value = s.genre || '';
   editCover = null; showEditCover(s.url.cover);
@@ -403,8 +415,12 @@ function setEditCover(p) {
   if (!p || !/\.(jpe?g|png|webp)$/i.test(p)) { toast('Serve un\'immagine JPG, PNG o WEBP.'); return; }
   editCover = p; showEditCover(fileUrl(p));
 }
-function closeEdit() { $('edit').hidden = true; requestAnimationFrame(() => $('shEdit').focus()); }
-$('shEdit').addEventListener('click', openEdit);
+function focusCard(id) {
+  const i = shown.findIndex(x => x.id === id);
+  const c = i >= 0 && $('grid').querySelector(`.card[data-i="${i}"]`);
+  if (c) c.focus({ preventScroll: false });
+}
+function closeEdit() { $('edit').hidden = true; const id = editSong && editSong.id; requestAnimationFrame(() => focusCard(id)); }
 $('eCancel').addEventListener('click', closeEdit);
 $('ePick').addEventListener('click', async () => { const p = await K.pickImage(); if (p) setEditCover(p); });
 $('eNoCover').addEventListener('click', () => { editCover = ''; showEditCover(null); });
@@ -424,7 +440,7 @@ drop.addEventListener('drop', e => {
 });
 $('eYear').addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, ''); });
 $('eSave').addEventListener('click', async () => {
-  const s = sheetSong;
+  const s = editSong;
   const fields = { title: $('eTitle').value.trim(), artist: $('eArtist').value.trim(), year: $('eYear').value.trim(), language: $('eLang').value.trim(), genre: $('eGenre').value.trim() };
   if (!fields.title) { toast('Il titolo non può essere vuoto.'); $('eTitle').focus(); return; }
   try {
@@ -435,8 +451,9 @@ $('eSave').addEventListener('click', async () => {
     const k = library.songs.findIndex(x => x.id === s.id);
     if (k >= 0) library.songs[k] = upd;
     $('edit').hidden = true;
+    editSong = upd;
     renderLibrary(); publishLibrary();
-    await openSheet(upd);
+    requestAnimationFrame(() => focusCard(upd.id));
     toast('Salvato.');
   } catch (err) { toast('Non sono riuscito a salvare: ' + (err && err.message || err), 7000); }
 });

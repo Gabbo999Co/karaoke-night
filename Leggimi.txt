@@ -1,4 +1,4 @@
-KARAOKE NIGHT - versione 0.7.1
+KARAOKE NIGHT - versione 0.7.2
 ==========================
 
 INSTALLAZIONE (novita' 0.7)
@@ -18,8 +18,8 @@ AVVIO
    serve per collegare i telefoni come microfono.
 
 CANZONI
-- Per cambiare titolo, artista, anno, lingua, genere o copertina: apri la canzone e premi
-  "Modifica". Le modifiche finiscono nel file .txt (valgono anche in UltraStar Deluxe);
+- Per cambiare titolo, artista, anno, lingua, genere o copertina: nella libreria clicca la
+  canzone con la rotellina del mouse (oppure selezionala e premi E). Le modifiche finiscono nel file .txt (valgono anche in UltraStar Deluxe);
   la prima volta viene salvata una copia di sicurezza del file originale (.txt.bak).
 - Vai su Canta e scegli la cartella "songs" (quella di UltraStar Deluxe o di USDB Syncer).
 - Se una canzone ha la base senza voce, l'app la usa da sola. La riconosce se il .txt ha la riga
