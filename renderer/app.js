@@ -336,12 +336,19 @@ $('grid').addEventListener('mouseover', e => { const c = e.target.closest('.card
 $('search').addEventListener('input', e => { query = e.target.value; renderLibrary(); });
 $('sort').addEventListener('change', renderLibrary);
 /* ---- lingue ---- */
-const LANG_IT = { italian: 'Italiano', italiano: 'Italiano', english: 'Inglese', inglese: 'Inglese', spanish: 'Spagnolo', español: 'Spagnolo', espanol: 'Spagnolo',
-  french: 'Francese', français: 'Francese', francais: 'Francese', german: 'Tedesco', deutsch: 'Tedesco', portuguese: 'Portoghese', português: 'Portoghese',
-  neapolitan: 'Napoletano', napoletano: 'Napoletano', japanese: 'Giapponese', korean: 'Coreano', chinese: 'Cinese', russian: 'Russo', polish: 'Polacco',
-  dutch: 'Olandese', swedish: 'Svedese', norwegian: 'Norvegese', danish: 'Danese', finnish: 'Finlandese', greek: 'Greco', turkish: 'Turco', latin: 'Latino',
-  romanian: 'Rumeno', hungarian: 'Ungherese', czech: 'Ceco', croatian: 'Croato', albanian: 'Albanese', arabic: 'Arabo', hindi: 'Hindi', catalan: 'Catalano',
-  sardinian: 'Sardo', sicilian: 'Siciliano', instrumental: 'Strumentale' };
+// nomi delle lingue come li vuoi vedere (femminile: "lingua italiana"), con i modi in cui possono essere scritti nei file
+const LANG_NAMES = [
+  ['Italiana', 'italian', 'italiano'], ['Inglese', 'english'], ['Spagnola', 'spanish', 'spagnolo', 'español', 'espanol', 'castellano'],
+  ['Francese', 'french', 'français', 'francais'], ['Tedesca', 'german', 'tedesco', 'deutsch'], ['Portoghese', 'portuguese', 'português', 'portugues'],
+  ['Napoletana', 'neapolitan', 'napoletano', 'napulitano'], ['Siciliana', 'sicilian', 'siciliano'], ['Sarda', 'sardinian', 'sardo'],
+  ['Latina', 'latin', 'latino'], ['Giapponese', 'japanese'], ['Coreana', 'korean', 'coreano'], ['Cinese', 'chinese'], ['Russa', 'russian', 'russo'],
+  ['Polacca', 'polish', 'polacco'], ['Olandese', 'dutch'], ['Svedese', 'swedish'], ['Norvegese', 'norwegian'], ['Danese', 'danish'], ['Finlandese', 'finnish'],
+  ['Greca', 'greek', 'greco'], ['Turca', 'turkish', 'turco'], ['Rumena', 'romanian', 'rumeno'], ['Ungherese', 'hungarian'], ['Ceca', 'czech', 'ceco'],
+  ['Croata', 'croatian', 'croato'], ['Albanese', 'albanian'], ['Araba', 'arabic', 'arabo'], ['Hindi'], ['Catalana', 'catalan', 'catalano'],
+  ['Ebraica', 'hebrew', 'ebraico'], ['Strumentale', 'instrumental'],
+];
+const LANG_IT = {};
+for (const [name, ...alts] of LANG_NAMES) for (const k of [name, ...alts]) LANG_IT[k.toLowerCase()] = name;
 // "English, Italian" o "English/Italian" valgono per entrambe le lingue
 function songLangs(s) {
   const raw = String(s.language || '').split(/[,/;&+]| e | and /i).map(x => x.trim()).filter(Boolean);
