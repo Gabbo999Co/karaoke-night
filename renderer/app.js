@@ -325,11 +325,8 @@ let devices = [];
 async function openSheet(s, opts = {}) {
   sheetSong = s;
   $('shCover').src = s.url.cover || ''; $('shCover').style.visibility = s.url.cover ? 'visible' : 'hidden';
-  $('shTitle').textContent = s.title; $('shArtist').textContent = s.artist;
-  const b = $('shBadges'); b.textContent = '';
-  for (const [on, label] of [[s.duet, 'Duetto'], [s.instrumental, 'Base senza voce'], [s.video, 'Video'], [s.year, s.year], [s.language, s.language]])
-    if (on) b.append(el('span', 'chip', label));
-  if (!s.instrumental) b.append(el('span', 'chip', 'Voce originale'));
+  $('shTitle').textContent = s.title;
+  $('shArtist').textContent = [s.artist, s.year].filter(Boolean).join(' - ');
   const rec = $('shRecords'); rec.textContent = '';
   const list = scores[s.id] || [];
   if (!list.length) rec.append(el('li', 'muted', 'Ancora nessuno. Il primo record è tuo!'));
