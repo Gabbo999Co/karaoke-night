@@ -76,6 +76,7 @@ function back() {
   if (!$('sheet').hidden) { closeSheet(); return; }
   if (current === 'sing') { pause(); return; }
   if (current === 'singer') { show('singers'); return; }
+  if (current === 'singers') { show('settings'); return; }
   if (current !== 'home') show('home');
 }
 function handleKey(key, e) {
@@ -404,12 +405,6 @@ function refreshGenreOptions() {
 makeDropdown($('genre'), 'Genere');
 $('genre').addEventListener('change', renderLibrary);
 
-$('filters').addEventListener('click', e => {
-  const c = e.target.closest('[data-f]'); if (!c) return;
-  filter = c.dataset.f;
-  for (const x of $('filters').children) x.classList.toggle('on', x === c);
-  renderLibrary();
-});
 $('randomBtn').addEventListener('click', () => { if (shown.length) openSheet(shown[Math.floor(Math.random() * shown.length)]); });
 async function addFolder() {
   const f = await K.pickFolder(); if (!f) return;

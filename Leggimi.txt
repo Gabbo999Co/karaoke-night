@@ -43,7 +43,7 @@ TELEFONO COME MICROFONO
   impostata come "Pubblica" (va messa "Privata").
 
 CANTANTI
-- Dal menu iniziale, "Cantanti": un profilo per ogni persona, con livello, medaglie,
+- In Impostazioni, sezione "Cantanti": un profilo per ogni persona, con livello, medaglie,
   grafico dei progressi, canzoni migliori e ultime esibizioni.
 - Il profilo nasce da solo la prima volta che qualcuno finisce una canzone con il suo nome
   (gli ospiti "Giocatore 1", "Giocatore 2"... non lo creano), oppure con "Nuovo cantante".

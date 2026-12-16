@@ -14,16 +14,15 @@
 <section id="home" class="screen home">
   <div class="home-main">
     <h1 class="logo"><span class="l1">Karaoke</span><span class="l2">Night</span></h1>
-    <p class="tag">Le tue canzoni UltraStar, la tua festa.</p>
+    <p class="tag">Le tue canzoni, la tua festa.</p>
     <nav class="menu">
       <button class="btn hot nav big" data-go="library">Canta</button>
-      <button class="btn nav" data-go="singers">Cantanti</button>
       <button class="btn nav" data-go="settings">Impostazioni</button>
       <button class="btn nav" id="quitBtn">Esci</button>
     </nav>
   </div>
   <aside class="phonecard panel">
-    <h3>Il telefono è il microfono</h3>
+    <h3>Usa il telefono come microfono</h3>
     <div class="qrwrap"><img id="qr" alt="Codice QR per collegare il telefono"><div id="qrWait" class="muted">Avvio…</div></div>
     <div id="phoneUrl" class="url"></div>
     <ol class="steps">
@@ -42,15 +41,10 @@
     <button class="btn icon nav" data-go="home" aria-label="Indietro">←</button>
     <h2>Canzoni <span id="libCount" class="muted"></span></h2>
     <input type="search" id="search" class="nav" placeholder="Cerca titolo o artista" aria-label="Cerca">
-    <div class="filters" id="filters">
-      <button class="chip nav on" data-f="all">Tutte</button>
-      <button class="chip nav" data-f="duet">Duetti</button>
-      <button class="chip nav" data-f="video">Con video</button>
-    </div>
     <div class="dd" id="lang" data-prefix=""></div>
     <div class="dd" id="genre" data-prefix=""></div>
     <div class="dd" id="sort"></div>
-    <button class="btn small nav" id="randomBtn">A caso</button>
+    <button class="btn small nav" id="randomBtn">Casuale</button>
   </header>
   <div id="libEmpty" class="empty" hidden>
     <h2>Dove sono le tue canzoni?</h2>
@@ -64,7 +58,7 @@
 <!-- IMPOSTAZIONI -->
 <section id="singers" class="screen" hidden>
   <header class="libhead">
-    <button class="btn icon nav" data-go="home" aria-label="Indietro">←</button>
+    <button class="btn icon nav" data-go="settings" aria-label="Indietro">←</button>
     <h2>Cantanti</h2>
     <span class="grow"></span>
     <button class="btn hot small nav" id="newSinger">Nuovo cantante</button>
@@ -154,6 +148,11 @@
       <label><span>Volume voce guida predefinito <b id="guideV"></b></span><input type="range" id="guide" min="0" max="100" step="5" class="nav"></label>
       <p class="muted small">Funziona solo con le canzoni che hanno la base senza voce (#INSTRUMENTAL).</p>
       <button class="btn small nav" id="openLog">Apri il file degli errori</button>
+    </div>
+    <div class="panel box">
+      <h3>Cantanti</h3>
+      <p class="muted small">I profili di chi canta: livelli, medaglie, progressi e record. Da qui puoi crearli, rinominarli o eliminarli.</p>
+      <button class="btn small nav" data-go="singers">Gestisci cantanti</button>
     </div>
     <div class="panel box">
       <h3>Programma</h3>
