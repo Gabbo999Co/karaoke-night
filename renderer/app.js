@@ -233,7 +233,7 @@ function makeDropdown(root, label) {
   let opts = [], value = null, hl = 0;
   const paint = () => {
     const o = opts.find(x => x.value === value) || opts[0];
-    txt.textContent = o ? (root.dataset.prefix || '') + o.label : '';
+    txt.textContent = o ? (root.dataset.prefix || '') + (o.short || o.label) : '';
     menu.textContent = '';
     opts.forEach((o, i) => {
       const li = el('li', (o.value === value ? 'sel' : '') + (i === hl ? ' hl' : ''));
@@ -296,11 +296,13 @@ K.on('scan-progress', n => { $('scanN').textContent = n + ' file controllati'; }
 function filtered() {
   const q = query.trim().toLowerCase();
   const lang = $('lang').value || 'all';
+  const gen = $('genre').value || 'all';
   let list = library.songs.filter(s => {
     if (filter === 'instr' && !s.instrumental) return false;
     if (filter === 'duet' && !s.duet) return false;
     if (filter === 'video' && !s.video) return false;
     if (lang !== 'all') { const l = songLangs(s); if (lang === '-' ? l.length : !l.includes(lang)) return false; }
+    if (gen !== 'all') { const g = songGenre(s); if (gen === '-' ? g : g !== gen) return false; }
     return !q || (s.title + ' ' + s.artist).toLowerCase().includes(q);
   });
   const sort = $('sort').value;
@@ -315,7 +317,7 @@ function renderLibrary() {
   $('libEmpty').hidden = has || !$('scanning').hidden;
   $('grid').hidden = !has;
   if (!has) return;
-  refreshLangOptions();
+  refreshLangOptions(); refreshGenreOptions();
   shown = filtered();
   $('libCount').textContent = shown.length === library.songs.length ? `(${shown.length})` : `(${shown.length} di ${library.songs.length})`;
   const grid = $('grid'); grid.textContent = '';
@@ -373,7 +375,7 @@ function refreshLangOptions() {
   const count = new Map(); let none = 0;
   for (const s of library.songs) { const l = songLangs(s); if (!l.length) none++; for (const x of new Set(l)) count.set(x, (count.get(x) || 0) + 1); }
   const coll = new Intl.Collator('it', { sensitivity: 'base' });
-  const list = [{ value: 'all', label: 'Tutte le lingue' }];
+  const list = [{ value: 'all', label: 'Tutte le lingue', short: 'Lingua' }];
   [...count.entries()].sort((x, y) => y[1] - x[1] || coll.compare(x[0], y[0])).forEach(([l, n]) => list.push({ value: l, label: l, count: n }));
   if (none && count.size) list.push({ value: '-', label: 'Lingua non indicata', count: none });
   $('lang').setOptions(list);
@@ -383,6 +385,24 @@ makeDropdown($('sort'), 'Ordina');
 $('sort').setOptions([{ value: 'title', label: 'Per titolo' }, { value: 'artist', label: 'Per artista' }, { value: 'new', label: 'Ultime aggiunte' }]);
 makeDropdown($('lang'), 'Lingua');
 $('lang').addEventListener('change', renderLibrary);
+/* ---- generi ---- */
+// un genere per canzone; nel menu appaiono solo quelli presenti nella libreria
+const songGenre = s => { const g = String(s.genre || '').trim(); return g ? g.charAt(0).toUpperCase() + g.slice(1) : ''; };
+function refreshGenreOptions() {
+  if (!$('genre').setOptions) return;
+  const count = new Map(); let none = 0;
+  for (const s of library.songs) { const g = songGenre(s); if (!g) none++; else count.set(g, (count.get(g) || 0) + 1); }
+  const coll = new Intl.Collator('it', { sensitivity: 'base' });
+  const list = [{ value: 'all', label: 'Tutti i generi', short: 'Genere' }];
+  [...count.entries()].sort((x, y) => coll.compare(x[0], y[0])).forEach(([g, n]) => list.push({ value: g, label: g, count: n }));
+  if (none && count.size) list.push({ value: '-', label: 'Genere non indicato', count: none });
+  $('genre').setOptions(list);
+  $('genre').hidden = count.size === 0;
+  const dl = $('genreList');
+  if (dl) { dl.textContent = ''; for (const g of [...count.keys()].sort(coll.compare)) { const o = document.createElement('option'); o.value = g; dl.append(o); } }
+}
+makeDropdown($('genre'), 'Genere');
+$('genre').addEventListener('change', renderLibrary);
 
 $('filters').addEventListener('click', e => {
   const c = e.target.closest('[data-f]'); if (!c) return;
