@@ -25,12 +25,16 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
 /* ================= NAVIGAZIONE (tastiera, telecomando dal telefono) ================= */
 let current = 'home';
 function show(id) {
+  if (id === 'board' && current !== 'board') boardFrom = current;
   for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id;
   current = id;
   document.body.classList.toggle('singing', id === 'sing');
   if (id === 'library') renderLibrary();
   if (id === 'settings') renderSettings();
   if (id === 'singers') renderSingers();
+  if (id === 'party') renderParty(true);
+  if (id === 'board') renderBoard();
+  if (id === 'home') $('homeBoard').hidden = !nightPerf().length;
   if (id !== 'library') stopPreview();
   renderQueue();
   requestAnimationFrame(() => focusFirst());
@@ -77,6 +81,7 @@ function back() {
   if (current === 'sing') { pause(); return; }
   if (current === 'singer') { show('singers'); return; }
   if (current === 'singers') { show('settings'); return; }
+  if (current === 'board') { show(boardFrom || 'home'); return; }
   if (current !== 'home') show('home');
 }
 function handleKey(key, e) {
@@ -298,12 +303,14 @@ function filtered() {
   const q = query.trim().toLowerCase();
   const lang = $('lang').value || 'all';
   const gen = $('genre').value || 'all';
+  const dec = $('decade').value || 'all';
   let list = library.songs.filter(s => {
     if (filter === 'instr' && !s.instrumental) return false;
     if (filter === 'duet' && !s.duet) return false;
     if (filter === 'video' && !s.video) return false;
     if (lang !== 'all') { const l = songLangs(s); if (lang === '-' ? l.length : !l.includes(lang)) return false; }
     if (gen !== 'all') { const g = songGenre(s); if (gen === '-' ? g : g !== gen) return false; }
+    if (dec !== 'all') { const d = songDecade(s); if (dec === '-' ? d != null : d !== +dec) return false; }
     return !q || (s.title + ' ' + s.artist).toLowerCase().includes(q);
   });
   const sort = $('sort').value;
@@ -314,11 +321,12 @@ function filtered() {
   return list;
 }
 function renderLibrary() {
+  renderPartyBar();
   const has = library.songs.length > 0;
   $('libEmpty').hidden = has || !$('scanning').hidden;
   $('grid').hidden = !has;
   if (!has) return;
-  refreshLangOptions(); refreshGenreOptions();
+  refreshLangOptions(); refreshGenreOptions(); refreshDecadeOptions();
   shown = filtered();
   $('libCount').textContent = shown.length === library.songs.length ? `(${shown.length})` : `(${shown.length} di ${library.songs.length})`;
   const grid = $('grid'); grid.textContent = '';
@@ -404,6 +412,24 @@ function refreshGenreOptions() {
 }
 makeDropdown($('genre'), 'Genere');
 $('genre').addEventListener('change', renderLibrary);
+/* ---- decenni ---- */
+function songDecade(s) {
+  const y = parseInt(String(s.year || '').trim(), 10);
+  return y >= 1900 && y <= 2099 ? Math.floor(y / 10) * 10 : null;
+}
+const decadeName = d => 'Anni ' + (d < 2000 ? String(d).slice(2) : d);
+function refreshDecadeOptions() {
+  if (!$('decade').setOptions) return;
+  const count = new Map(); let none = 0;
+  for (const s of library.songs) { const d = songDecade(s); if (d == null) none++; else count.set(d, (count.get(d) || 0) + 1); }
+  const list = [{ value: 'all', label: 'Tutti gli anni', short: 'Decennio' }];
+  [...count.entries()].sort((a, b) => a[0] - b[0]).forEach(([d, n]) => list.push({ value: String(d), label: decadeName(d), count: n }));
+  if (none && count.size) list.push({ value: '-', label: 'Anno non indicato', count: none });
+  $('decade').setOptions(list);
+  $('decade').hidden = count.size === 0;
+}
+makeDropdown($('decade'), 'Decennio');
+$('decade').addEventListener('change', renderLibrary);
 
 $('randomBtn').addEventListener('click', () => { if (shown.length) openSheet(shown[Math.floor(Math.random() * shown.length)]); });
 async function addFolder() {
@@ -455,6 +481,8 @@ async function openSheet(s, opts = {}) {
   $('shGuide').value = settings.guide; $('shGuideV').textContent = settings.guide + '%';
   devices = await micDevices();
   buildSlots();
+  const turn = partyTurn();
+  if (turn && !opts.phoneId) { slots[0].name = turn; renderSlots(); }
   if (opts.phoneId && phones.some(p => p.id === opts.phoneId)) { slots[0].src = 'tel:' + opts.phoneId; slots[0].name = opts.name || slots[0].name; renderSlots(); }
   $('sheet').hidden = false;
   requestAnimationFrame(() => $('shGo').focus());
@@ -936,6 +964,215 @@ $('spDelete').addEventListener('click', () => {
 });
 
 /* ================= CANTO ================= */
+/* ================= FESTA A TURNI ================= */
+// I nomi si scrivono una volta sola; l'app chiama a turno chi deve cantare, sempre nello stesso giro.
+// Il turno passa al prossimo solo quando chi era di turno ha finito una canzone (o se lo si salta).
+let boardFrom = 'home', boardResetT = 0, partyStopT = 0;
+const party = () => {
+  if (!settings.party || !Array.isArray(settings.party.players)) settings.party = { on: false, players: [], turn: 0, sung: {} };
+  return settings.party;
+};
+function partyTurn() {
+  const P = party();
+  if (!P.on || !P.players.length) return null;
+  return P.players[((P.turn % P.players.length) + P.players.length) % P.players.length];
+}
+function partyNext() {
+  const P = party();
+  if (P.players.length < 2) return null;
+  return P.players[(P.turn + 1) % P.players.length];
+}
+// colore: quello del profilo; per chi non ha un profilo, uno diverso per ogni posizione della lista
+const nameColor = (n, i = 0) => { const p = findProfile(n); return p ? p.color : PCOLORS[i % PCOLORS.length]; };
+const personAvatar = (n, size, i) => avatar({ name: String(n), color: nameColor(n, i) }, size);
+
+function partyAfterSong(res) {
+  const P = party();
+  if (!P.on) return;
+  for (const r of res) if (r.score > 0) { const k = P.players.find(x => sameName(x, r.name)) || r.name; P.sung[k] = (P.sung[k] || 0) + 1; }
+  const now = partyTurn();
+  if (now && res.some(r => r.score > 0 && sameName(r.name, now))) P.turn = (P.turn + 1) % P.players.length;
+  saveSettings();
+}
+function partyAdd(name) {
+  name = String(name || '').trim().slice(0, 18);
+  if (!name) return;
+  const P = party();
+  if (P.players.some(x => sameName(x, name))) { toast(name + ' c\'è già.'); return; }
+  const pp = findProfile(name);
+  P.players.push(pp ? pp.name : name);
+  saveSettings(); renderParty();
+}
+function partyRemove(i) {
+  const P = party();
+  P.players.splice(i, 1);
+  if (i < P.turn) P.turn--;
+  if (P.turn >= P.players.length) P.turn = 0;
+  if (P.on && P.players.length < 2) { P.on = false; toast('La festa a turni si ferma: è rimasta una persona sola.'); }
+  saveSettings(); renderParty();
+}
+function renderPartyBar() {
+  const now = partyTurn();
+  $('partyBar').hidden = !now;
+  if (!now) return;
+  $('pbName').textContent = now;
+  const nx = partyNext(); $('pbNext').textContent = nx ? '· poi ' + nx : '';
+}
+function renderParty(announce) {
+  const P = party();
+  const now = partyTurn();
+  $('turnBox').hidden = !now;
+  if (now) {
+    const tn = $('turnName'); tn.textContent = now; tn.style.setProperty('--pc', nameColor(now, P.players.indexOf(now)));
+    if (announce) { tn.classList.remove('pop'); void tn.offsetWidth; tn.classList.add('pop'); if (settings.sfx) sfx.chime(); }
+    const nx = partyNext(); $('turnNext').textContent = nx ? 'Poi tocca a ' + nx : '';
+  }
+  $('partyHelp').hidden = P.on;
+  const ol = $('partyList'); ol.textContent = '';
+  P.players.forEach((n, i) => {
+    const li = el('li', P.on && i === P.turn % P.players.length ? 'now' : null);
+    li.append(el('span', 'pos', String(i + 1)), personAvatar(n, 36, i));
+    const d = el('div'); d.append(el('b', null, n));
+    const c = (P.sung || {})[n] || 0;
+    if (P.on) d.append(el('span', null, c ? c + (c === 1 ? ' canzone' : ' canzoni') : 'non ha ancora cantato'));
+    li.append(d);
+    const x = el('button', 'btn icon small nav', '×'); x.setAttribute('aria-label', 'Togli ' + n);
+    x.addEventListener('click', () => partyRemove(i));
+    li.append(x);
+    ol.append(li);
+  });
+  if (!P.players.length) ol.append(el('li', 'muted', 'Ancora nessuno: aggiungi almeno due persone.'));
+  // nomi suggeriti: i cantanti che hanno già un profilo
+  const dl = $('partyNames'); dl.textContent = '';
+  const quick = $('partyQuick'); quick.textContent = '';
+  for (const p of recentFirst()) {
+    if (P.players.some(x => sameName(x, p.name))) continue;
+    const o = el('option'); o.value = p.name; dl.append(o);
+    if (quick.children.length < 10) {
+      const b = el('button', 'chip nav', '+ ' + p.name); b.style.setProperty('--pc', p.color);
+      b.addEventListener('click', () => partyAdd(p.name));
+      quick.append(b);
+    }
+  }
+  $('partyStart').hidden = P.on;
+  $('partyShuffle').hidden = P.players.length < 2;
+  $('partyStop').hidden = !P.on;
+  $('partyStop').textContent = 'Finisci la festa';
+}
+$('partyAdd').addEventListener('click', () => { partyAdd($('partyName').value); $('partyName').value = ''; $('partyName').focus(); });
+$('partyName').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('partyAdd').click(); } });
+$('partyShuffle').addEventListener('click', () => {
+  const P = party(), now = partyTurn(), a = P.players;
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  P.turn = P.on ? Math.max(0, a.indexOf(now)) : 0;
+  saveSettings(); renderParty();
+});
+$('partyStart').addEventListener('click', () => {
+  const P = party();
+  if (P.players.length < 2) { toast('Aggiungi almeno due persone.'); $('partyName').focus(); return; }
+  P.on = true; P.turn = 0; P.sung = {};
+  saveSettings(); renderParty(true);
+  requestAnimationFrame(() => $('turnPick').focus());
+});
+$('partyStop').addEventListener('click', () => {
+  if (!partyStopT) { partyStopT = setTimeout(() => { partyStopT = 0; $('partyStop').textContent = 'Finisci la festa'; }, 3000); $('partyStop').textContent = 'Premi ancora per finire'; return; }
+  clearTimeout(partyStopT); partyStopT = 0;
+  party().on = false; saveSettings();
+  if (nightPerf().length) show('board'); else renderParty();
+});
+$('turnPick').addEventListener('click', () => show('library'));
+$('turnRandom').addEventListener('click', () => {
+  const list = library.songs; if (!list.length) { show('library'); return; }
+  show('library'); openSheet(list[Math.floor(Math.random() * list.length)]);
+});
+$('turnSkip').addEventListener('click', () => { const P = party(); P.turn = (P.turn + 1) % P.players.length; saveSettings(); renderParty(true); });
+
+/* ================= CLASSIFICA DELLA SERATA ================= */
+// Ogni canzone finita entra nel registro della serata (anche gli ospiti). La serata cambia alle 6 del mattino.
+function nightPerf() { const N = settings.night; return N && N.key === nightOf(Date.now()) && Array.isArray(N.perf) ? N.perf : []; }
+function logNight(song, res) {
+  if (song.isTest) return;
+  const key = nightOf(Date.now());
+  if (!settings.night || settings.night.key !== key) settings.night = { key, perf: [] };
+  for (const r of res) if (r.score > 0) settings.night.perf.push({ n: String(r.name).trim(), sc: r.score, pf: r.perfect || 0, cb: r.combo || 0, gd: r.golds || 0, t: song.title, a: song.artist, d: Date.now() });
+  saveSettings();
+}
+function boardRows() {
+  const m = new Map();
+  for (const x of nightPerf()) {
+    const k = x.n.toLocaleLowerCase('it');
+    if (!m.has(k)) m.set(k, { name: x.n, list: [] });
+    m.get(k).list.push(x);
+  }
+  const rows = [...m.values()].map(r => {
+    const tot = r.list.reduce((a, x) => a + x.sc, 0);
+    const best = r.list.reduce((a, x) => (x.sc > a.sc ? x : a), r.list[0]);
+    return { ...r, n: r.list.length, tot, avg: Math.round(tot / r.list.length), best, golds: r.list.reduce((a, x) => a + x.gd, 0) };
+  });
+  rows.sort((a, b) => b.avg - a.avg || b.tot - a.tot);
+  rows.forEach((r, i) => { r.color = nameColor(r.name, i); });
+  return rows;
+}
+function boardAwards(rows) {
+  const perf = nightPerf(), out = [];
+  if (!perf.length) return out;
+  const top = perf.reduce((a, x) => (x.sc > a.sc ? x : a));
+  out.push({ g: '♛', name: 'Voce d\'oro', who: top.n, what: `${fmtN(top.sc)} punti con «${top.t}»` });
+  const most = [...rows].sort((a, b) => b.n - a.n);
+  if (most[0].n >= 2 && (!most[1] || most[0].n > most[1].n)) out.push({ g: '∞', name: 'Instancabile', who: most[0].name, what: `${most[0].n} canzoni stasera` });
+  const gold = [...rows].sort((a, b) => b.golds - a.golds)[0];
+  if (gold.golds > 0) out.push({ g: '◆', name: 'Re Mida', who: gold.name, what: `${gold.golds} ${gold.golds === 1 ? 'nota' : 'note'} d'oro in tutto` });
+  const cb = perf.reduce((a, x) => (x.cb > a.cb ? x : a));
+  if (cb.cb >= 5) out.push({ g: '×', name: 'Combo d\'acciaio', who: cb.n, what: `combo ×${cb.cb} in «${cb.t}»` });
+  const pf = perf.reduce((a, x) => (x.pf > a.pf ? x : a));
+  if (pf.pf > 0) out.push({ g: '✓', name: 'Precisione svizzera', who: pf.n, what: `${pf.pf} ${pf.pf === 1 ? 'frase perfetta' : 'frasi perfette'} in «${pf.t}»` });
+  if (rows.length >= 2 && perf.length >= 3) {
+    const low = perf.reduce((a, x) => (x.sc < a.sc ? x : a));
+    if (!sameName(low.n, top.n)) out.push({ g: '♪', name: 'Il più stonato', who: low.n, what: `${fmtN(low.sc)} punti con «${low.t}», ma con tanto cuore` });
+  }
+  return out;
+}
+function renderBoard() {
+  const rows = boardRows();
+  $('boardEmpty').hidden = rows.length > 0;
+  $('boardFull').hidden = !rows.length;
+  $('boardReset').hidden = !rows.length;
+  $('boardReset').textContent = 'Azzera la serata';
+  if (!rows.length) return;
+  const pod = $('podium'); pod.textContent = '';
+  const order = [1, 0, 2].filter(i => rows[i]);
+  for (const i of order) {
+    const r = rows[i];
+    const col = el('div', 'pcol p' + (i + 1)); col.style.setProperty('--pc', r.color); col.style.animationDelay = (i === 0 ? 0.6 : i === 1 ? 0.3 : 0) + 's';
+    col.append(avatar({ name: r.name, color: r.color }, i === 0 ? 88 : 68), el('b', 'pn', r.name), el('span', 'pavg', fmtN(r.avg)), el('span', 'pinfo', `${r.n} ${r.n === 1 ? 'canzone' : 'canzoni'} · totale ${fmtN(r.tot)}`));
+    const step = el('div', 'pstep'); step.append(el('span', null, String(i + 1)));
+    col.append(step);
+    pod.append(col);
+  }
+  const ol = $('boardList'); ol.textContent = '';
+  for (const r of rows) {
+    const li = el('li'); li.append(avatar({ name: r.name, color: r.color }, 34));
+    const d = el('div'); d.append(el('b', null, r.name), el('span', null, `${r.n} ${r.n === 1 ? 'canzone' : 'canzoni'} · migliore ${fmtN(r.best.sc)} con «${r.best.t}»`));
+    li.append(d, el('span', 'sc', fmtN(r.avg)));
+    ol.append(li);
+  }
+  const aw = $('awards'); aw.textContent = '';
+  for (const a of boardAwards(rows)) {
+    const c = el('div', 'award'); c.style.setProperty('--pc', (rows.find(r => sameName(r.name, a.who)) || {}).color || PCOLORS[0]);
+    const t = el('div'); t.append(el('span', 'an', a.name), el('b', null, a.who), el('span', 'aw', a.what));
+    c.append(el('i', null, a.g), t);
+    aw.append(c);
+  }
+  confetti(5, () => current === 'board');
+}
+$('boardBack').addEventListener('click', back);
+$('boardReset').addEventListener('click', () => {
+  const b = $('boardReset');
+  if (!boardResetT) { boardResetT = setTimeout(() => { boardResetT = 0; b.textContent = 'Azzera la serata'; }, 3000); b.textContent = 'Premi ancora per azzerare'; return; }
+  clearTimeout(boardResetT); boardResetT = 0;
+  settings.night = null; saveSettings(); renderBoard();
+});
+
 /* ================= MOTORE AUDIO =================
    Base, voce guida e canzone originale vengono caricate in memoria e suonate insieme con un unico
    orologio: restano allineate al campione anche dopo pause, riprese e cambi di volume. */
@@ -1427,7 +1664,7 @@ const sfx = {
 };
 
 // ----- coriandoli nei risultati -----
-function confetti(seconds = 4) {
+function confetti(seconds = 4, alive = () => !$('results').hidden) {
   const cv = $('confetti'), g = cv.getContext('2d'), dpr = window.devicePixelRatio || 1;
   cv.hidden = false; cv.width = innerWidth * dpr; cv.height = innerHeight * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0);
   const cols = ['#ff2bd6', '#22e4ff', '#b6ff3b', '#ffb02e', '#ffd84a', '#ffffff'];
@@ -1441,7 +1678,7 @@ function confetti(seconds = 4) {
       b.x += b.vx + Math.sin((el2 / 400) + b.r) * 0.6; b.y += b.vy; b.r += b.vr;
       g.save(); g.translate(b.x, b.y); g.rotate(b.r); g.fillStyle = b.c; g.globalAlpha = Math.max(0, 1 - Math.max(0, el2 - seconds * 1000 + 800) / 800); g.fillRect(-b.w / 2, -b.h / 2, b.w, b.h * Math.abs(Math.cos(b.r))); g.restore();
     }
-    if (el2 < seconds * 1000 && !$('results').hidden) requestAnimationFrame(step); else { g.clearRect(0, 0, innerWidth, innerHeight); cv.hidden = true; }
+    if (el2 < seconds * 1000 && alive()) requestAnimationFrame(step); else { g.clearRect(0, 0, innerWidth, innerHeight); cv.hidden = true; }
   };
   requestAnimationFrame(step);
 }
@@ -1583,6 +1820,8 @@ async function finishSong() {
   K.setScores(scores);
   const lastNote = G.S.tracks.reduce((m, t) => Math.max(m, t.notes.length ? t.notes[t.notes.length - 1].t1 : 0), 0);
   const prog = recordPerformances(G.song, res, (lastNote - (G.startAt || 0)) / 1000);
+  logNight(G.song, res);
+  partyAfterSong(res);
   $('rSong').textContent = G.S.artist + ' – ' + G.S.title;
   const box = $('rList'); box.textContent = '';
   res.forEach((r, i) => {
@@ -1607,13 +1846,16 @@ async function finishSong() {
     const tick = () => { const k = Math.min(1, (performance.now() - t0) / 1600); sc.textContent = Math.round(r.score * (1 - Math.pow(1 - k, 3))).toLocaleString('it-IT'); if (k < 1) requestAnimationFrame(tick); };
     requestAnimationFrame(tick);
   });
-  $('results').hidden = false; renderQueue(); requestAnimationFrame(() => (queue.length ? $('rNext') : $('rAgain')).focus());
+  const nextTurn = partyTurn();
+  $('rTurn').hidden = !nextTurn; if (nextTurn) $('rTurn').textContent = 'Tocca a ' + nextTurn;
+  $('results').hidden = false; renderQueue(); requestAnimationFrame(() => (nextTurn ? $('rTurn') : queue.length ? $('rNext') : $('rAgain')).focus());
   const top = res[0] ? res[0].score : 0;
   sfx.applause(top >= 8000 ? 1.4 : top >= 6000 ? 1 : top >= 3500 ? 0.6 : top > 0 ? 0.3 : 0, top >= 6000 ? 6 : 4);
   if (top >= 6000 || (top > best && top > 0)) confetti(top >= 8000 ? 6 : 4);
 }
 function closeResults() { quitSong(); }
 $('rAgain').addEventListener('click', restart);
+$('rTurn').addEventListener('click', () => { quitSong(); show('party'); });
 $('rDiag').addEventListener('click', openDiag);
 $('rOther').addEventListener('click', quitSong);
 

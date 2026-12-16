@@ -18,8 +18,8 @@ AVVIO
    serve per collegare i telefoni come microfono.
 
 CANZONI
-- Nella libreria puoi filtrare per lingua (menu "Lingua") e per genere (menu "Genere"),
-  e scegliere l'ordine. Nel menu dei generi compaiono solo quelli che hai nelle canzoni.
+- Nella libreria puoi filtrare per lingua, genere e decennio (menu "Lingua", "Genere",
+  "Decennio") e scegliere l'ordine. Nei menu compaiono solo le voci che hai nelle canzoni.
 - Per cambiare titolo, artista, anno, lingua, genere o copertina: nella libreria clicca la
   canzone con la rotellina del mouse (oppure selezionala e premi E). Le modifiche finiscono nel file .txt (valgono anche in UltraStar Deluxe);
   la prima volta viene salvata una copia di sicurezza del file originale (.txt.bak).
@@ -41,6 +41,22 @@ TELEFONO COME MICROFONO
 - SE LA PAGINA SUL TELEFONO RESTA BIANCA: nella schermata iniziale premi
   "Il telefono non si collega?". Quasi sempre e' il firewall di Windows o la rete di casa
   impostata come "Pubblica" (va messa "Privata").
+
+FESTA A TURNI
+- Dal menu iniziale, "Festa a turni": scrivi una volta sola i nomi di chi canta
+  (i cantanti salvati si aggiungono con un tocco) e premi "Inizia la festa".
+- L'app chiama a turno chi deve cantare, sempre nello stesso giro: "Tocca a Marta!".
+  Nella scheda della canzone il primo cantante e' gia' lei.
+- Il turno passa al prossimo quando chi era di turno finisce una canzone. Puoi anche
+  saltare un turno, scegliere una "Canzone a sorpresa", mescolare l'ordine o aggiungere
+  qualcuno a festa iniziata. "Finisci la festa" porta alla classifica.
+
+CLASSIFICA DELLA SERATA
+- Ogni canzone finita entra nella classifica della serata (ospiti compresi), con o senza
+  festa a turni. La serata ricomincia da sola alle 6 del mattino, o con "Azzera la serata".
+- Podio in base alla media dei punti, e premi della serata: Voce d'oro, Instancabile,
+  Re Mida, Combo d'acciaio, Precisione svizzera e... Il piu' stonato.
+- Si apre dal menu iniziale (quando stasera ha gia' cantato qualcuno) o dalla festa a turni.
 
 CANTANTI
 - In Impostazioni, sezione "Cantanti": un profilo per ogni persona, con livello, medaglie,

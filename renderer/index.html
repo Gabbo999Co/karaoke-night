@@ -17,6 +17,8 @@
     <p class="tag">Le tue canzoni, la tua festa.</p>
     <nav class="menu">
       <button class="btn hot nav big" data-go="library">Canta</button>
+      <button class="btn nav" data-go="party">Festa a turni</button>
+      <button class="btn nav" data-go="board" id="homeBoard" hidden>Classifica della serata</button>
       <button class="btn nav" data-go="settings">Impostazioni</button>
       <button class="btn nav" id="quitBtn">Esci</button>
     </nav>
@@ -43,9 +45,14 @@
     <input type="search" id="search" class="nav" placeholder="Cerca titolo o artista" aria-label="Cerca">
     <div class="dd" id="lang" data-prefix=""></div>
     <div class="dd" id="genre" data-prefix=""></div>
+    <div class="dd" id="decade" data-prefix=""></div>
     <div class="dd" id="sort"></div>
     <button class="btn small nav" id="randomBtn">Casuale</button>
   </header>
+  <div id="partyBar" class="partybar" hidden>
+    <span class="pbdot"></span><span>Festa a turni: tocca a <b id="pbName"></b></span><span id="pbNext" class="muted"></span>
+    <span class="grow"></span><button class="btn small nav" data-go="party">Turni</button>
+  </div>
   <div id="libEmpty" class="empty" hidden>
     <h2>Dove sono le tue canzoni?</h2>
     <p class="muted">Scegli la cartella <b>songs</b> (quella di UltraStar o di USDB Syncer). Leggo tutte le sottocartelle.</p>
@@ -53,6 +60,67 @@
   </div>
   <div id="scanning" class="empty" hidden><h2>Cerco le canzoni…</h2><p id="scanN" class="muted"></p></div>
   <div id="grid" class="grid"></div>
+</section>
+
+<!-- FESTA A TURNI -->
+<section id="party" class="screen" hidden>
+  <header class="libhead">
+    <button class="btn icon nav" data-go="home" aria-label="Indietro">←</button>
+    <h2>Festa a turni</h2>
+    <span class="grow"></span>
+    <button class="btn small nav" data-go="board">Classifica della serata</button>
+  </header>
+  <div class="partywrap">
+    <div id="turnBox" class="panel turnbox" hidden>
+      <p class="turnlbl">Tocca a</p>
+      <div id="turnName" class="turnname"></div>
+      <p id="turnNext" class="muted"></p>
+      <div class="row center">
+        <button class="btn hot nav" id="turnPick">Scegli la canzone</button>
+        <button class="btn nav" id="turnRandom">Canzone a sorpresa</button>
+        <button class="btn nav" id="turnSkip">Salta il turno</button>
+      </div>
+    </div>
+    <div class="panel box partybox">
+      <h3>Chi canta stasera</h3>
+      <p class="muted small" id="partyHelp">Scrivi i nomi una volta sola: poi l'app chiama a turno chi deve cantare, sempre nello stesso giro, così nessuno canta due volte prima degli altri.</p>
+      <ol id="partyList" class="partylist"></ol>
+      <div class="addrow">
+        <input type="text" id="partyName" class="nav" maxlength="18" placeholder="Nome di chi canta" list="partyNames" autocomplete="off" aria-label="Nome di chi canta">
+        <datalist id="partyNames"></datalist>
+        <button class="btn small nav" id="partyAdd">Aggiungi</button>
+      </div>
+      <div id="partyQuick" class="quick"></div>
+      <div class="row">
+        <button class="btn small nav" id="partyShuffle">Mescola l'ordine</button>
+        <button class="btn hot nav" id="partyStart">Inizia la festa</button>
+        <button class="btn small nav" id="partyStop" hidden>Finisci la festa</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- CLASSIFICA DELLA SERATA -->
+<section id="board" class="screen" hidden>
+  <header class="libhead">
+    <button class="btn icon nav" id="boardBack" aria-label="Indietro">←</button>
+    <h2>Classifica della serata</h2>
+    <span class="grow"></span>
+    <button class="btn small nav" id="boardReset">Azzera la serata</button>
+  </header>
+  <div class="boardwrap">
+    <div id="boardEmpty" class="empty" hidden>
+      <h2>Stasera non ha ancora cantato nessuno</h2>
+      <p class="muted">Appena finisce la prima canzone, la classifica si riempie da sola.</p>
+    </div>
+    <div id="boardFull">
+      <div id="podium" class="podium"></div>
+      <div class="boardcols">
+        <div class="panel box"><h3>Classifica <span class="muted small">media dei punti</span></h3><ol id="boardList" class="plist boardlist"></ol></div>
+        <div class="panel box"><h3>Premi della serata</h3><div id="awards" class="awards"></div></div>
+      </div>
+    </div>
+  </div>
 </section>
 
 <!-- IMPOSTAZIONI -->
@@ -218,7 +286,7 @@
   <div class="panel resbox">
     <p class="muted" id="rSong"></p>
     <div id="rList" class="rlist"></div>
-    <div class="row"><button class="btn hot nav" id="rNext" hidden></button><button class="btn nav" id="rAgain">Ricanta</button><button class="btn nav" id="rDiag">Analisi tecnica</button><button class="btn nav" id="rOther">Un'altra canzone</button></div>
+    <div class="row"><button class="btn hot nav" id="rTurn" hidden></button><button class="btn hot nav" id="rNext" hidden></button><button class="btn nav" id="rAgain">Ricanta</button><button class="btn nav" id="rDiag">Analisi tecnica</button><button class="btn nav" id="rOther">Un'altra canzone</button></div>
   </div>
 </div>
 
