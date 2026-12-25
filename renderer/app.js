@@ -26,6 +26,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
 let current = 'home';
 function show(id) {
   if (id === 'board' && current !== 'board') boardFrom = current;
+  if (id !== 'sing') cancelStart();
+  if (id !== 'settings') stopMicTest();
+  if (ddOpen) ddOpen.close();
   for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id;
   current = id;
   document.body.classList.toggle('singing', id === 'sing');
@@ -34,7 +37,7 @@ function show(id) {
   if (id === 'singers') renderSingers();
   if (id === 'party') renderParty(true);
   if (id === 'board') renderBoard();
-  if (id === 'home') $('homeBoard').hidden = !nightPerf().length;
+  if (id === 'home') { $('homeBoard').hidden = !nightPerf().length; startPhones(); }
   if (id !== 'library') stopPreview();
   renderQueue();
   requestAnimationFrame(() => focusFirst());
@@ -48,7 +51,8 @@ function focusables() {
 }
 function focusFirst() {
   const layer = topLayer();
-  const f = layer.querySelector('.btn.hot') || focusables()[0];
+  if (layer === $('party') && !party().on && party().players.length < 2) { $('partyName').focus(); return; }    // prima cosa da fare: scrivere i nomi
+  const f = [...layer.querySelectorAll('.btn.hot')].find(e => e.offsetParent !== null) || focusables()[0];
   if (f) f.focus({ preventScroll: false });
 }
 function moveFocus(dir) {
@@ -71,6 +75,7 @@ function moveFocus(dir) {
   if (best) { best.focus(); best.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
 }
 function back() {
+  if (starting) { cancelStart(); return; }
   if (!$('edit').hidden) { closeEdit(); return; }
   if (!$('netHelp').hidden) { closeNetHelp(); return; }
   if (!$('calib').hidden) { closeCalib(); return; }
@@ -87,6 +92,7 @@ function back() {
 function handleKey(key, e) {
   const a = document.activeElement;
   const typing = a && (a.tagName === 'INPUT' && a.type !== 'range' && a.type !== 'checkbox');
+  if (e && e.repeat && !typing && (key === ' ' || key === 'Enter')) { e.preventDefault(); return; }   // tasto tenuto premuto: vale una volta sola
   if (ddOpen) {
     const k = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'ok', ' ': 'ok', Escape: 'back', Tab: 'back' }[key] || key;
     if (['up', 'down', 'left', 'right', 'ok', 'back'].includes(k)) { e && e.preventDefault(); ddOpen.key(k); return; }
@@ -131,7 +137,7 @@ K.on('phones', list => {
   phones = list;
   renderPhones();
   if (!$('sheet').hidden) renderSlots();
-  if (current === 'settings') renderSettings();
+  if (current === 'settings') renderTestSources();
 });
 K.on('phone-pitch', d => {
   const now = performance.now();
@@ -156,9 +162,12 @@ function phonePitch(id) {
   return d;
 }
 let phoneInfo = null;
+// all'avvio e ogni volta che torni al menu: se il PC ha cambiato rete, il codice QR si aggiorna
 async function startPhones() {
   try {
-    const info = phoneInfo = await K.startPhones(settings.port);
+    const info = await K.startPhones(settings.port);
+    const same = phoneInfo && phoneInfo.url === info.url; phoneInfo = info;
+    if (same) return;
     $('qr').src = info.qr; $('qrWait').hidden = true; $('phoneUrl').textContent = info.url.replace('https://', '');
   } catch (err) { $('qrWait').textContent = 'Non riesco ad avviare il collegamento: ' + err.message; }
 }
@@ -287,31 +296,62 @@ document.addEventListener('mousedown', e => { if (ddOpen && !ddOpen.owns(e.targe
 window.addEventListener('resize', () => { if (ddOpen) ddOpen.close(); });
 document.addEventListener('scroll', e => { if (ddOpen && !ddOpen.owns(e.target)) ddOpen.close(); }, true);
 
-let filter = 'all', query = '', shown = [];
-async function scanLibrary() {
-  if (!settings.folders.length) { renderLibrary(); return; }
-  $('scanning').hidden = false; $('grid').hidden = true; $('libEmpty').hidden = true; $('scanN').textContent = '';
-  try { library = await K.scan(settings.folders); }
-  catch (err) { toast('Errore nella lettura delle cartelle: ' + err.message); }
-  $('scanning').hidden = true;
-  renderLibrary(); publishLibrary();
-  toast(library.songs.length + ' canzoni trovate');
+let query = '', shown = [];
+let scanAgain = false, scanBusy = false;
+async function scanLibrary(opts) {
+  const quiet = !!(opts && opts.quiet === true);       // in silenzio: la libreria resta visibile mentre rileggo
+  if (scanBusy) { scanAgain = true; return; }
+  scanBusy = true;
+  if (!quiet) { $('scanning').hidden = false; $('grid').hidden = true; $('libEmpty').hidden = true; $('scanN').textContent = ''; }
+  let msg = '';
+  try {
+    const lib = await K.scan(settings.folders);
+    library = lib; moveOldScores();
+    msg = lib.missing && lib.missing.length
+      ? `Non trovo ${lib.missing.length === 1 ? 'la cartella' : 'le cartelle'} ${lib.missing.join(', ')}: è collegato il disco? Tengo le canzoni che conoscevo già.`
+      : library.songs.length === 1 ? '1 canzone trovata' : library.songs.length + ' canzoni trovate';
+  } catch (err) { msg = 'Errore nella lettura delle cartelle: ' + err.message; }
+  $('scanning').hidden = true; scanBusy = false;
+  if (current === 'library' || !quiet) renderLibrary();
+  publishLibrary();
+  if (scanAgain) { scanAgain = false; return scanLibrary(opts); }
+  if (!quiet) toast(msg, library.missing && library.missing.length ? 8000 : 4000);
+}
+// I record sono legati al percorso della canzone. Se sposti la cartella "songs" (altro disco, altra lettera)
+// li riporto sulla stessa canzone nella posizione nuova, invece di perderli.
+function moveOldScores() {
+  const ids = new Set(library.songs.map(s => s.id));
+  const tail = p => p.toLowerCase().split(/[\\/]/).slice(-2).join('/');
+  const old = new Set([...Object.keys(scores), ...prof.history.map(x => x.s)].filter(k => k && !ids.has(k)));
+  if (!old.size) return;
+  const byTail = new Map();
+  for (const s of library.songs) byTail.set(tail(s.id), byTail.has(tail(s.id)) ? null : s.id);   // doppioni: non si sa quale, lascio stare
+  const moved = new Map();
+  for (const k of old) { const to = byTail.get(tail(k)); if (to) moved.set(k, to); }
+  if (!moved.size) return;
+  for (const [from, to] of moved) if (scores[from]) {
+    scores[to] = [...(scores[to] || []), ...scores[from]].sort((a, b) => b.score - a.score).slice(0, 10);
+    delete scores[from];
+  }
+  for (const x of prof.history) if (moved.has(x.s)) x.s = moved.get(x.s);
+  K.setScores(scores); saveProfiles();
 }
 K.on('scan-progress', n => { $('scanN').textContent = n + ' file controllati'; });
 
+// ricerca senza badare ad accenti, apostrofi e ordine delle parole ("perche ti amo" trova "Perché ti amo")
+const plain = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’‘`´]/g, "'").toLowerCase();
 function filtered() {
-  const q = query.trim().toLowerCase();
+  const q = plain(query).split(/\s+/).filter(Boolean);
   const lang = $('lang').value || 'all';
   const gen = $('genre').value || 'all';
   const dec = $('decade').value || 'all';
   let list = library.songs.filter(s => {
-    if (filter === 'instr' && !s.instrumental) return false;
-    if (filter === 'duet' && !s.duet) return false;
-    if (filter === 'video' && !s.video) return false;
     if (lang !== 'all') { const l = songLangs(s); if (lang === '-' ? l.length : !l.includes(lang)) return false; }
     if (gen !== 'all') { const g = songGenre(s); if (gen === '-' ? g : g !== gen) return false; }
     if (dec !== 'all') { const d = songDecade(s); if (dec === '-' ? d != null : d !== +dec) return false; }
-    return !q || (s.title + ' ' + s.artist).toLowerCase().includes(q);
+    if (!q.length) return true;
+    const hay = plain(s.title + ' ' + s.artist);
+    return q.every(w => hay.includes(w));
   });
   const sort = $('sort').value;
   const coll = new Intl.Collator('it', { sensitivity: 'base' });
@@ -374,6 +414,7 @@ const LANG_NAMES = [
 ];
 const LANG_IT = {};
 for (const [name, ...alts] of LANG_NAMES) for (const k of [name, ...alts]) LANG_IT[k.toLowerCase()] = name;
+for (const [name] of LANG_NAMES) { const o = el('option'); o.value = name; $('langs').append(o); }     // suggerimenti nell'editor
 // "English, Italian" o "English/Italian" valgono per entrambe le lingue
 function songLangs(s) {
   const raw = String(s.language || '').split(/[,/;&+]| e | and /i).map(x => x.trim()).filter(Boolean);
@@ -443,8 +484,8 @@ $('pickFirst').addEventListener('click', addFolder);
 const preview = new Audio(); preview.volume = 0;
 let previewT = 0, previewFor = null, fadeT = 0;
 function schedulePreview(s) {
-  if (previewFor === s) return;
   clearTimeout(previewT);
+  if (previewFor === s) return;
   previewT = setTimeout(() => startPreview(s), 650);
 }
 let previewToken = 0;
@@ -467,6 +508,7 @@ function stopPreview() { clearTimeout(previewT); clearInterval(fadeT); previewTo
 let sheetSong = null, slots = [];
 let devices = [];
 async function openSheet(s, opts = {}) {
+  if (starting || G) return;
   sheetSong = s;
   $('shCover').src = s.url.cover || ''; $('shCover').style.visibility = s.url.cover ? 'visible' : 'hidden';
   $('shTitle').textContent = s.title;
@@ -481,12 +523,24 @@ async function openSheet(s, opts = {}) {
   $('shGuide').value = settings.guide; $('shGuideV').textContent = settings.guide + '%';
   devices = await micDevices();
   buildSlots();
+  // chi tocca (festa a turni) o chi l'ha messa in coda dal telefono è il primo cantante, con il SUO telefono se è collegato
   const turn = partyTurn();
-  if (turn && !opts.phoneId) { slots[0].name = turn; renderSlots(); }
-  if (opts.phoneId && phones.some(p => p.id === opts.phoneId)) { slots[0].src = 'tel:' + opts.phoneId; slots[0].name = opts.name || slots[0].name; renderSlots(); }
+  if (opts.phoneId) firstSinger(opts.name, opts.phoneId);
+  else if (turn) firstSinger(turn, (phones.find(p => sameName(p.name, turn)) || {}).id);
   $('sheet').hidden = false;
   requestAnimationFrame(() => $('shGo').focus());
   if (previewFor !== s) startPreview(s);
+}
+function firstSinger(name, phoneId) {
+  const src = phoneId && phones.some(p => p.id === phoneId) ? 'tel:' + phoneId : null;
+  if (src) {
+    const other = slots.find((s, i) => i && s.src === src);      // quel telefono era di un altro posto: li scambio
+    if (other) { other.src = slots[0].src; other.name = slots[0].name; }
+    slots[0].src = src;
+  }
+  if (name) slots[0].name = name;
+  slots.forEach((s, i) => { if (i && sameName(s.name, slots[0].name)) s.name = 'Giocatore ' + (i + 1); });
+  renderSlots();
 }
 function closeSheet() { stopPreview(); $('sheet').hidden = true; const c = document.querySelector(`.card[data-i="${shown.indexOf(sheetSong)}"]`); if (c) c.focus(); }
 $('shClose').addEventListener('click', closeSheet);
@@ -494,24 +548,40 @@ $('shGuide').addEventListener('input', e => { $('shGuideV').textContent = e.targ
 
 function sources() {
   const out = phones.map(p => ({ key: 'tel:' + p.id, label: '📱 ' + p.name, name: p.name, kind: 'phone', id: p.id }));
-  const mics = devices.length ? devices : [{ deviceId: 'default', label: '' }];
-  mics.forEach((d, i) => out.push({ key: 'pc:' + d.deviceId, label: 'Microfono PC' + (d.label ? ' – ' + d.label.replace(/\s*\(.*?\)\s*$/, '') : (i ? ' ' + (i + 1) : '')), kind: 'pc', id: d.deviceId }));
+  const mics = devices.length ? [...devices] : [{ deviceId: 'default', label: '' }];
+  const fav = mics.findIndex(d => d.deviceId === settings.pcMic);
+  if (fav > 0) mics.unshift(...mics.splice(fav, 1));             // prima quello scelto nelle impostazioni
+  mics.forEach((d, i) => out.push({ key: 'pc:' + d.deviceId, label: 'Microfono PC' + (d.label ? ' – ' + d.label.replace(/\s*\(.*?\)\s*$/, '') : (i ? ' ' + (i + 1) : '')), kind: 'pc', id: d.deviceId, group: d.groupId || d.deviceId }));
   return out;
+}
+// posto i: prima i telefoni, poi il microfono scelto, poi gli altri microfoni davvero diversi
+// (Windows elenca lo stesso microfono anche come "Predefinito" e "Comunicazioni")
+function autoSource(i, srcs) {
+  if (i < phones.length) return srcs[i];
+  const pcs = [];
+  for (const s of srcs) if (s.kind === 'pc' && !pcs.some(q => q.group === s.group)) pcs.push(s);
+  return pcs[Math.min(i - phones.length, pcs.length - 1)] || srcs[srcs.length - 1];
 }
 function buildSlots() {
   const srcs = sources();
   const n = Math.max(1, Math.min(4, settings.players || 1));
   slots = [];
   for (let i = 0; i < n; i++) {
-    const src = srcs[i] || srcs.find(x => x.kind === 'pc' && (x.id === settings.pcMic)) || srcs[srcs.length - 1];
+    const src = autoSource(i, srcs);
     const last = (settings.lastSingers || [])[i];
-    const name = src.kind === 'phone' ? src.name : last && findProfile(last) ? findProfile(last).name : 'Giocatore ' + (i + 1);
+    let name = src.kind === 'phone' ? src.name : last && findProfile(last) ? findProfile(last).name : 'Giocatore ' + (i + 1);
+    if (slots.some(s => sameName(s.name, name))) name = 'Giocatore ' + (i + 1);      // due telefoni con lo stesso nome
     slots.push({ src: src.key, name, part: i % 2 });
   }
   renderSlots();
 }
+let slotDraw = 0;
 function renderSlots() {
   const srcs = sources();
+  // se sta scrivendo un nome o ha un menu aperto e intanto si collega un telefono, non perdo quello che ha scritto
+  if (ddOpen && $('sheet').contains(ddOpen)) ddOpen.close();
+  for (const sl of slots) if (sl.typing && sl.input) { sl.draft = sl.input.value; sl.input.onblur = null; }
+  slotDraw++;
   const cnt = $('shCount'); cnt.textContent = '';
   for (let n = 1; n <= 4; n++) {
     const c = el('button', 'chip nav' + (n === slots.length ? ' on' : ''), n === 1 ? '1 giocatore' : n + ' giocatori');
@@ -520,15 +590,20 @@ function renderSlots() {
   }
   const box = $('shSlots'); box.textContent = '';
   slots.forEach((sl, i) => {
-    const row = el('div', 'slot'); row.style.color = COLORS[i];
+    const row = el('div', 'slot' + (sheetSong && sheetSong.duet ? ' duo' : '')); row.style.color = COLORS[i];
     const guest = 'Giocatore ' + (i + 1);
     let name;
     if (sl.typing) {
       name = el('input'); name.type = 'text'; name.className = 'nav'; name.maxLength = 18; name.placeholder = 'Nome del cantante'; name.setAttribute('aria-label', 'Nome nuovo cantante');
-      const commit = () => { if (!sl.typing) return; sl.typing = false; const v = name.value.trim(); if (v) sl.name = v; renderSlots(); };
-      name.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); commit(); } if (e.key === 'Escape') { e.stopPropagation(); sl.typing = false; renderSlots(); } });
-      name.addEventListener('blur', commit);
-      requestAnimationFrame(() => name.focus());
+      name.value = sl.draft || ''; sl.input = name;
+      const done = keep => { sl.typing = false; sl.input = null; sl.draft = ''; const v = name.value.trim(); if (keep && v) sl.name = v; };
+      name.addEventListener('keydown', e => {
+        if (e.key === 'Enter') { e.preventDefault(); done(true); renderSlots(); }
+        if (e.key === 'Escape') { e.stopPropagation(); done(false); renderSlots(); }
+      });
+      // clic altrove: il nome vale subito, ma ridisegno poco dopo per non far sparire il pulsante che stai premendo
+      name.onblur = () => { done(true); const k = slotDraw; setTimeout(() => { if (k === slotDraw && !$('sheet').hidden) renderSlots(); }, 250); };
+      requestAnimationFrame(() => name.isConnected && name.focus());
     } else {
       name = el('div', 'dd'); makeDropdown(name, 'Cantante ' + (i + 1));
       const opts = [{ value: guest, label: 'Ospite' }];
@@ -544,9 +619,11 @@ function renderSlots() {
     }
     const sel = el('div', 'dd'); makeDropdown(sel, 'Microfono giocatore ' + (i + 1));
     sel.setOptions(srcs.map(s => ({ value: s.key, label: s.label })));
-    if (!srcs.some(s => s.key === sl.src)) sl.src = srcs[srcs.length - 1].key;
+    // telefono caduto: uso un altro microfono, e quando si ricollega torna il suo
+    if (sl.lost && srcs.some(s => s.key === sl.lost)) { sl.src = sl.lost; sl.lost = null; }
+    if (!srcs.some(s => s.key === sl.src)) { if (sl.src.startsWith('tel:')) sl.lost = sl.src; sl.src = (srcs.find(s => s.kind === 'pc') || srcs[srcs.length - 1]).key; }
     sel.value = sl.src;
-    sel.addEventListener('change', () => { sl.src = sel.value; const s = srcs.find(x => x.key === sel.value); if (s && s.kind === 'phone') { sl.name = s.name; renderSlots(); } });
+    sel.addEventListener('change', () => { sl.src = sel.value; sl.lost = null; const s = srcs.find(x => x.key === sel.value); if (s && s.kind === 'phone') { sl.name = s.name; renderSlots(); } });
     row.append(el('span', 'dot'), name, sel);
     if (sheetSong && sheetSong.duet) {
       const part = el('div', 'dd'); makeDropdown(part, 'Parte del duetto');
@@ -557,7 +634,11 @@ function renderSlots() {
     box.append(row);
   });
 }
-$('shGo').addEventListener('click', () => startSong(sheetSong, slots.map(s => ({ ...s })), +$('shGuide').value));
+$('shGo').addEventListener('click', () => {
+  const twice = slots.find((s, i) => !isGuestName(s.name) && slots.some((o, k) => k < i && sameName(o.name, s.name)));
+  if (twice) { toast(`${twice.name} è scelto due volte: cambia uno dei due cantanti.`); return; }
+  startSong(sheetSong, slots.map(({ src, name, part }) => ({ src, name, part })), +$('shGuide').value);
+});
 
 /* ================= MODIFICA DEI DATI DELLA CANZONE ================= */
 let editCover = null;   // null = invariata, '' = togli, percorso = nuova immagine
@@ -696,15 +777,17 @@ function renderUpdate() {
     latest: 'Hai già l\'ultima versione.',
     downloading: `Scarico la versione ${upd.version || 'nuova'}… ${upd.percent || 0}%`,
     ready: `La versione ${upd.version} è pronta: si installa da sola quando chiudi il programma, oppure subito con "Riavvia e aggiorna".`,
+    other: `Questa è una seconda copia del programma. Quella installata, che riceve gli aggiornamenti, è in ${upd.where}: apri quella. Se vuoi tenere solo questa, rifai il setup e scegli la cartella di questa copia.`,
     error: 'Non riesco a controllare gli aggiornamenti adesso (forse manca internet). Riprovo più tardi.',
   };
   $('updText').textContent = T[upd.state] || '';
-  $('updCheck').hidden = upd.state === 'off' || upd.state === 'ready';
+  $('updCheck').hidden = ['off', 'ready', 'other'].includes(upd.state);
   $('updInstall').hidden = upd.state !== 'ready';
 }
 K.updateGet().then(u => { upd = u; renderUpdate(); });
 K.on('update', u => {
   upd = { ...upd, ...u }; renderUpdate();
+  if (u.state === 'other' && !updToasted) { updToasted = true; toast(`Attenzione: stai usando una copia che non si aggiorna. Quella installata è in ${u.where}.`, 10000); }
   if (u.state === 'ready' && !updToasted) { updToasted = true; toast(`Nuova versione ${u.version} pronta: si installa quando chiudi il programma.`); }
 });
 $('updCheck').addEventListener('click', () => K.updateCheck());
@@ -780,13 +863,13 @@ function profileStats(p) {
 }
 
 // chiamata a fine canzone: salva l'esibizione e restituisce cosa è cambiato (livello, medaglie nuove)
-function recordPerformances(song, res, lenSec) {
+// prima = statistiche di ogni cantante prima di questa canzone
+function recordPerformances(song, res, lenSec, prima) {
   const out = new Map();
   const np = res.filter(r => r.score > 0).length;
   res.forEach((r, i) => {
     if (r.score <= 0) return;
-    const before = findProfile(r.name);
-    const S0 = before ? profileStats(before) : null;
+    const S0 = prima.get(r.name) || null;
     const p = ensureProfile(r.name);
     if (!p) return;
     prof.history.push({ p: p.id, s: song.id, t: song.title, a: song.artist, l: songLangs(song), sc: r.score, pf: r.perfect, cb: r.combo, gd: r.golds,
@@ -938,6 +1021,7 @@ $('spChart').addEventListener('mousemove', e => {
   tip.append(el('b', null, fmtN(best.p.sc)), el('span', null, best.p.t), el('span', 'muted', new Date(best.p.d).toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' })));
   tip.style.left = Math.min(r.width - 180, Math.max(0, best.x - 80)) + 'px'; tip.style.top = Math.max(0, best.y - 78) + 'px';
 });
+window.addEventListener('resize', () => { if (current === 'singer' && profileById(singerId)) drawProgress(profileStats(profileById(singerId)).h.slice(-30)); });
 $('spChart').addEventListener('mouseleave', () => { $('spTip').hidden = true; });
 
 function renameSinger() {
@@ -950,6 +1034,13 @@ function renameSinger() {
   // i record delle canzoni sono salvati per nome: li porto sul nome nuovo
   for (const list of Object.values(scores)) for (const r of list) if (sameName(r.name, p.name)) r.name = v;
   K.setScores(scores);
+  // anche festa a turni, classifica della serata, ultimi cantanti e coda usano il nome
+  const old = p.name, P = party(), swap = n => (sameName(n, old) ? v : n);
+  P.players = P.players.map(swap);
+  if (P.sung && P.sung[old] != null) { const c = P.sung[old]; delete P.sung[old]; P.sung[v] = c; }
+  if (settings.night && Array.isArray(settings.night.perf)) for (const x of settings.night.perf) x.n = swap(x.n);
+  settings.lastSingers = (settings.lastSingers || []).map(n => n && swap(n));
+  saveSettings();
   p.name = v; saveProfiles(); renderSinger(); toast('Nome cambiato.');
 }
 $('spName').addEventListener('change', renameSinger);
@@ -1241,18 +1332,28 @@ class StemPlayer {
 let G = null;   // partita in corso
 const canvas = $('lanes'), cx = canvas.getContext('2d');
 
+// Una partenza alla volta: con due clic veloci su "Canta!" partivano due musiche insieme.
+let starting = null;
+function cancelStart() { if (!starting) return; starting.cancelled = true; starting = null; $('toast').hidden = true; }
 async function startSong(song, slotList, guide) {
+  if (starting || G) return;
+  const job = starting = { cancelled: false };
+  try { await loadAndStart(job, song, slotList, guide); }
+  finally { if (starting === job) starting = null; }
+}
+async function loadAndStart(job, song, slotList, guide) {
   stopPreview();
-  let S;
+  let S, warn = '';
   try { S = Engine.parse(song.text || await K.songText(song.txt)); }
   catch (err) { toast('Questa canzone non si apre: ' + err.message); return; }
+  $('sheet').hidden = true;
   const players = [];
   for (const [i, sl] of slotList.entries()) {
     const kind = sl.src.startsWith('tel:') ? 'phone' : 'pc', id = sl.src.slice(sl.src.indexOf(':') + 1);
     let mic = null;
     if (kind === 'pc') {
       try { mic = await openMic(id); }
-      catch { toast('Non riesco ad aprire il microfono del PC: controlla che sia collegato.'); }
+      catch { warn = `Non riesco ad aprire il microfono di ${sl.name || 'Giocatore ' + (i + 1)}: controlla che sia collegato.`; }
     }
     const track = S.tracks[Math.min(sl.part || 0, S.tracks.length - 1)];
     players.push({ i, name: sl.name || 'Giocatore ' + (i + 1), color: COLORS[i], kind, id, mic, track,
@@ -1260,13 +1361,13 @@ async function startSong(song, slotList, guide) {
       lineIdx: 0, combo: 0, best: 0, flash: 0, flashColor: COLORS[i], perfect: 0, golds: 0 });
     if (kind === 'phone') arrivals.set(id, []);
   }
-  $('sheet').hidden = true;
+  if (job.cancelled) { closeMics(); return; }
 
   // audio: base senza voce + voce guida, se ci sono, tutte sullo stesso orologio
   const g = guide / 100;
   const player = new StemPlayer();
   let mode = 'orig';
-  const loading = setTimeout(() => toast('Carico la canzone…', 8000), 300);
+  const loading = setTimeout(() => toast('Carico la canzone… (Esc per annullare)', 20000), 300);
   try {
     if (song.buffer) player.add('base', song.buffer);
     else if (song.instrumental && song.vocals) {
@@ -1276,10 +1377,12 @@ async function startSong(song, slotList, guide) {
     } else player.add('base', await loadBuffer(song.audio));
   } catch (err) {
     clearTimeout(loading); player.dispose(); closeMics();
-    toast('Non riesco a leggere l\'audio di questa canzone (' + (err && err.message || err) + ').', 7000);
+    if (!job.cancelled) toast('Non riesco a leggere l\'audio di questa canzone (' + (err && err.message || err) + ').', 7000);
     return;
   }
-  clearTimeout(loading); $('toast').hidden = true;
+  clearTimeout(loading);
+  if (job.cancelled) { player.dispose(); closeMics(); return; }
+  $('toast').hidden = true;
   const master = player;
   G = { song, S, players, master, mode, guide: g, ended: false, startAt: S.start || 0, shownLines: {} };
   if (!song.isTest) { settings.lastSingers = slotList.map(s => isGuestName(s.name) ? null : s.name); saveSettings(); }
@@ -1300,12 +1403,15 @@ async function startSong(song, slotList, guide) {
   $('sing').classList.toggle('has-video', useVideo);
   G.hasVideo = useVideo;
   buildLaneLabels();
+  starting = null;
   show('sing');
+  K.awake(true);
   $('lyrics').textContent = ''; delete $('lyrics').dataset.key; $('countdown').textContent = '';
   try {
     if (G.startAt) master.currentTime = G.startAt;
     await master.play();
-  } catch { toast('Non riesco a far partire l\'audio di questa canzone.'); }
+  } catch { warn = 'Non riesco a far partire l\'audio di questa canzone.'; }
+  if (warn) toast(warn, 7000);
 }
 function applyGuide() {
   if (!G) return;
@@ -1338,14 +1444,16 @@ function restart() {
 }
 function quitSong() {
   $('pause').hidden = true; $('results').hidden = true; $('diag').hidden = true;
-  const wasTest = G && G.song.isTest;
+  const wasTest = G && G.song.isTest, songId = G && G.song.id;
   if (G) {
     G.master.onended = null; G.master.dispose();
   }
   const v = $('vid'); v.pause(); v.removeAttribute('src'); v.load(); v.hidden = true;
   $('lyrics').textContent = ''; delete $('lyrics').dataset.key;
-  G = null; closeMics();
+  G = null; closeMics(); K.awake(false);
   show(wasTest ? 'settings' : 'library');
+  // torno sulla canzone appena cantata, non in cima alla libreria
+  if (!wasTest) requestAnimationFrame(() => { if (topLayer() !== $('library')) return; previewFor = shown.find(x => x.id === songId) || null; focusCard(songId); });   // senza far ripartire subito la sua anteprima
 }
 $('pResume').addEventListener('click', resume);
 $('pRestart').addEventListener('click', restart);
@@ -1381,9 +1489,14 @@ function placeLabels(rects) {
 
 // ----- disegno -----
 function rr(x, y, w, h, r) { r = Math.min(r, w / 2, h / 2); cx.beginPath(); cx.roundRect(x, y, w, h, r); }
+// La strofa resta fino a poco dopo la sua fine, ma se la prossima è attaccata cambia un attimo PRIMA che inizi.
 function lineFor(track, t) {
   const L = track.lines;
-  for (let i = 0; i < L.length; i++) if (t < L[i].t1 + 350) return L[i];
+  for (let i = 0; i < L.length; i++) {
+    const nx = L[i + 1];
+    const until = nx ? Math.min(L[i].t1 + 350, Math.max(nx.t0 - 200, Math.min(L[i].t1, nx.t0))) : L[i].t1 + 350;
+    if (t < until) return L[i];
+  }
   return null;
 }
 function drawLane(p, r, now) {
@@ -1600,6 +1713,7 @@ function voiceHead(p, x, y) {
 const JUDGE = [[0.9, 'Perfetto!', '#ffd84a'], [0.7, 'Ottimo!', null], [0.45, 'Bene', '#ffffff']];
 function judgeLines(p, rect, te) {
   const lines = p.track.lines;
+  const last = te === Infinity;              // fine canzone: conto anche l'ultima strofa, senza scritte
   while (p.lineIdx < lines.length && te > lines[p.lineIdx].t1 + 150) {
     const L = lines[p.lineIdx++];
     let tot = 0, got = 0, sung = 0, gold = 0;
@@ -1617,7 +1731,7 @@ function judgeLines(p, rect, te) {
     p.best = Math.max(p.best, p.combo);
     if (ratio >= 0.9) p.perfect++;
     if (gold) p.golds += gold;
-    if (!j && !gold) continue;
+    if (last || (!j && !gold)) continue;
     const color = j ? (j[2] || p.color) : '#ffd84a';
     const sub = [p.combo >= 2 ? `Combo ×${p.combo}` : '', gold ? `★ ${gold > 1 ? gold + ' note d\'oro' : 'Nota d\'oro'}` : ''].filter(Boolean).join('  ·  ');
     popup(rect, j ? j[1] : 'Oro!', sub, color);
@@ -1664,7 +1778,9 @@ const sfx = {
 };
 
 // ----- coriandoli nei risultati -----
+let confettiRun = 0;
 function confetti(seconds = 4, alive = () => !$('results').hidden) {
+  const run = ++confettiRun;                 // se ne partono altri, questi si fermano (usano lo stesso foglio)
   const cv = $('confetti'), g = cv.getContext('2d'), dpr = window.devicePixelRatio || 1;
   cv.hidden = false; cv.width = innerWidth * dpr; cv.height = innerHeight * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0);
   const cols = ['#ff2bd6', '#22e4ff', '#b6ff3b', '#ffb02e', '#ffd84a', '#ffffff'];
@@ -1672,6 +1788,7 @@ function confetti(seconds = 4, alive = () => !$('results').hidden) {
     r: Math.random() * 6, vr: (Math.random() - 0.5) * 0.3, w: 6 + Math.random() * 6, h: 8 + Math.random() * 8, c: cols[Math.floor(Math.random() * cols.length)] }));
   const t0 = performance.now();
   const step = () => {
+    if (run !== confettiRun) return;
     const el2 = performance.now() - t0;
     g.clearRect(0, 0, innerWidth, innerHeight);
     for (const b of bits) {
@@ -1793,8 +1910,10 @@ function frame() {
     $('sTime').textContent = fmt(G.master.currentTime) + ' / ' + fmt(dur);
     const vid = $('vid');
     if (!vid.hidden && vid.getAttribute('src')) {
-      const target = now / 1000 - G.S.videoGap;
-      if (playing && target >= 0) { if (vid.paused) vid.play().catch(() => {}); if (Math.abs(vid.currentTime - target) > 0.25) vid.currentTime = target; }
+      const target = now / 1000 + G.S.videoGap;       // come UltraStar Deluxe: positivo = il video parte già avanti
+      const over = vid.duration && target >= vid.duration - 0.1;      // video più corto della canzone: resta sull'ultima immagine
+      if (over) { if (!vid.paused) vid.pause(); }
+      else if (playing && target >= 0) { if (vid.paused) vid.play().catch(() => {}); if (Math.abs(vid.currentTime - target) > 0.25) vid.currentTime = target; }
       else if (!playing && !vid.paused) vid.pause();
     }
     if (G.S.end && G.master.currentTime >= G.S.end && playing) finishSong();
@@ -1810,6 +1929,8 @@ async function finishSong() {
   G.ended = true;
   G.master.pause();
   if (G.song.isTest) { openDiag(); return; }
+  for (const p of G.players) judgeLines(p, null, Infinity);
+  const prima = new Map(G.players.map(p => [p.name, findProfile(p.name)]).filter(x => x[1]).map(([n, pr]) => [n, profileStats(pr)]));
   const res = G.players.map(p => ({ name: p.name, color: p.color, score: p.scorer.score(), perfect: p.perfect, combo: p.best, golds: p.golds }));
   res.sort((a, b) => b.score - a.score);
   const list = scores[G.song.id] || [];
@@ -1819,7 +1940,7 @@ async function finishSong() {
   scores[G.song.id] = list.slice(0, 10);
   K.setScores(scores);
   const lastNote = G.S.tracks.reduce((m, t) => Math.max(m, t.notes.length ? t.notes[t.notes.length - 1].t1 : 0), 0);
-  const prog = recordPerformances(G.song, res, (lastNote - (G.startAt || 0)) / 1000);
+  const prog = recordPerformances(G.song, res, (lastNote / 1000 - (G.startAt || 0)), prima);
   logNight(G.song, res);
   partyAfterSong(res);
   $('rSong').textContent = G.S.artist + ' – ' + G.S.title;
@@ -1995,10 +2116,10 @@ function renderDiag() {
   drawCurve(R, p.color);
 }
 function drawCurve(R, color) {
-  const c = $('dCurve'), g = c.getContext('2d');
+  const c = $('dCurve'), g = c.getContext('2d'), L = R.latency;
+  c.hidden = !L; if (!L) return;             // prima lo mostro, poi lo misuro
   const dpr = window.devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight;
   c.width = W * dpr; c.height = H * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-  const L = R.latency; if (!L) { c.hidden = true; return; } c.hidden = false;
   const pl = 44, pr = 14, pt = 12, pb = 28;
   const X = d => pl + (d + 150) / 850 * (W - pl - pr), Y = v => pt + (1 - v / Math.max(0.2, L.peak * 1.15)) * (H - pt - pb);
   g.font = '13px Outfit'; g.fillStyle = 'rgba(255,255,255,.55)'; g.strokeStyle = 'rgba(255,255,255,.1)';
@@ -2046,8 +2167,14 @@ $('dSave').addEventListener('click', async () => {
 });
 
 /* ================= IMPOSTAZIONI ================= */
-let micTest = null;
+let micTest = null, setDraw = 0;
+function renderTestSources() {
+  const ts = $('testSrc'), prev = ts.value; ts.textContent = '';
+  for (const src of sources()) { const o = el('option', null, src.label); o.value = src.key; ts.append(o); }
+  if ([...ts.options].some(o => o.value === prev)) ts.value = prev;
+}
 async function renderSettings() {
+  const draw = ++setDraw;
   const ul = $('folderList'); ul.textContent = '';
   if (!settings.folders.length) ul.append(el('li', 'muted', 'Nessuna cartella. Aggiungi la cartella songs.'));
   settings.folders.forEach((f, i) => {
@@ -2056,21 +2183,20 @@ async function renderSettings() {
     rm.addEventListener('click', async () => { settings.folders.splice(i, 1); await saveSettings(); renderSettings(); scanLibrary(); });
     li.append(rm); ul.append(li);
   });
-  const sel = $('pcMic'); sel.textContent = '';
-  const devs = await micDevices();
-  if (!devs.length) { const o = el('option', null, 'Microfono predefinito'); o.value = 'default'; sel.append(o); }
-  devs.forEach((d, i) => { const o = el('option', null, d.label || 'Microfono ' + (i + 1)); o.value = d.deviceId; sel.append(o); });
-  sel.value = settings.pcMic; if (!sel.value && sel.options.length) sel.selectedIndex = 0;
   for (const [id, key, unit] of [['latAudio', 'latAudio', ' ms'], ['latPc', 'latPc', ' ms'], ['latPhone', 'latPhone', ' ms'], ['guide', 'guide', '%']]) { $(id).value = settings[key]; $(id + 'V').textContent = settings[key] + unit; }
   $('tol').value = String(settings.tol); $('showVideo').checked = !!settings.video; $('sfx').checked = !!settings.sfx;
   $('scrollMode').value = settings.scroll ? 'scroll' : 'page';
+  const devs = await micDevices();
+  if (draw !== setDraw) return;              // nel frattempo è ripartito: ci pensa l'altro (niente voci doppie)
+  const sel = $('pcMic'); sel.textContent = '';
+  if (!devs.length) { const o = el('option', null, 'Microfono predefinito'); o.value = 'default'; sel.append(o); }
+  devs.forEach((d, i) => { const o = el('option', null, d.label || 'Microfono ' + (i + 1)); o.value = d.deviceId; sel.append(o); });
+  sel.value = settings.pcMic; if (!sel.value && sel.options.length) sel.selectedIndex = 0;
   devices = devs;
-  const ts = $('testSrc'), prev = ts.value; ts.textContent = '';
-  for (const src of sources()) { const o = el('option', null, src.label); o.value = src.key; ts.append(o); }
-  if ([...ts.options].some(o => o.value === prev)) ts.value = prev;
+  renderTestSources();
 }
 $('addFolder').addEventListener('click', addFolder);
-$('rescan').addEventListener('click', scanLibrary);
+$('rescan').addEventListener('click', () => scanLibrary());
 $('pcMic').addEventListener('change', e => { settings.pcMic = e.target.value; saveSettings(); stopMicTest(); });
 for (const [id, unit] of [['latAudio', ' ms'], ['latPc', ' ms'], ['latPhone', ' ms'], ['guide', '%']])
   $(id).addEventListener('input', e => { settings[id] = +e.target.value; $(id + 'V').textContent = e.target.value + unit; saveSettings(); });
@@ -2082,7 +2208,10 @@ $('testGo').addEventListener('click', startTest);
 $('openLog').addEventListener('click', async () => { const r = await K.openLog(); if (r) toast('Nessun errore registrato finora.'); });
 $('micTest').addEventListener('click', async () => {
   if (micTest) { stopMicTest(); return; }
-  try { micTest = await openMic(settings.pcMic); $('micTest').textContent = 'Ferma'; renderSettings(); }
+  try {
+    const m = await openMic(settings.pcMic);
+    if (current !== 'settings') { closeMics(); return; }
+    micTest = m; $('micTest').textContent = 'Ferma'; renderSettings(); }
   catch { toast('Non riesco ad aprire il microfono.'); }
 });
 function stopMicTest() { if (micTest) { closeMics(); micTest = null; } $('micTest').textContent = 'Prova'; $('micLevel').style.width = '0'; $('micNote').textContent = '—'; }
@@ -2169,7 +2298,8 @@ $('quitBtn').addEventListener('click', () => K.quit());
   scores = await K.getScores();
   { const pr = await K.getProfiles(); prof = { list: Array.isArray(pr && pr.list) ? pr.list : [], history: Array.isArray(pr && pr.history) ? pr.history : [] }; }
   const cached = await K.cachedLibrary();
-  if (cached && cached.songs && JSON.stringify(cached.folders) === JSON.stringify(settings.folders)) library = cached;
+  const good = !!(cached && cached.songs && JSON.stringify(cached.folders) === JSON.stringify(settings.folders));
+  if (good) { library = cached; moveOldScores(); }
   renderPhones();
   startPhones().then(() => { K.listPhones(); publishLibrary(); publishQueue(); });
   show('home');
@@ -2180,6 +2310,6 @@ $('quitBtn').addEventListener('click', () => K.quit());
     settings.engine2 = true; saveSettings();
     if (hadCalib) setTimeout(() => toast('Nuovo motore audio: rifai la calibrazione (Impostazioni → Audio) e poi il test del microfono.', 9000), 1200);
   }
-  if (settings.folders.length && !(cached && cached.songs)) scanLibrary();
+  if (settings.folders.length && (!good || cached.old)) scanLibrary({ quiet: good });
 })();
 }

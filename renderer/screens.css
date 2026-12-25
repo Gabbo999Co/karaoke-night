@@ -75,6 +75,7 @@
 .count .chip.on { background: var(--pink); color: #fff; box-shadow: var(--glow-pink); }
 .slots { display: grid; gap: 10px; }
 .slot { display: grid; grid-template-columns: 14px minmax(120px, 1fr) minmax(140px, 1.3fr) auto; gap: 10px; align-items: center; }
+.slot.duo { grid-template-columns: 14px minmax(0, 1fr) minmax(0, 1fr) 118px; gap: 8px; }
 .slot .dot { width: 14px; height: 14px; border-radius: 50%; background: currentColor; box-shadow: 0 0 12px currentColor; }
 .slot input, .slot select { min-height: 44px; font-size: 16px; }
 .records ol { margin: 8px 0 0; padding-left: 22px; display: grid; gap: 6px; }
@@ -230,7 +231,7 @@ body:has(.queuebox.onhome:not([hidden])) #toast { bottom: auto; top: 4vh; }
 #library .dd-btn { min-width: 0; }
 
 /* ---------- posti nella scheda: menu a tendina ---------- */
-.slot .dd-btn { min-height: 44px; width: 100%; font-size: 16px; padding-left: 14px; padding-right: 38px; color: inherit; }
+.slot .dd-btn { min-height: 44px; min-width: 0; width: 100%; font-size: 16px; padding-left: 14px; padding-right: 38px; color: inherit; }
 .slot .dd-btn .dd-txt { overflow: hidden; text-overflow: ellipsis; }
 .slot .dd-menu { color: var(--ink); }
 .slot .dd-menu li { font-size: 16px; }
@@ -364,3 +365,6 @@ ol.plist li.muted::before { content: none; }
 .award b { font-size: 20px; color: var(--pc); text-shadow: 0 0 12px color-mix(in srgb, var(--pc) 50%, transparent); }
 .award .aw { color: var(--dim); font-size: 14px; }
 @media (max-width: 1000px) { .boardcols { grid-template-columns: 1fr; } }
+
+/* finestra piccola: i menu della libreria vanno a capo invece di uscire dallo schermo */
+@media (max-width: 1180px) { #library .libhead { flex-wrap: wrap; } }

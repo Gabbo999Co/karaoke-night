@@ -142,7 +142,7 @@ const Engine = (() => {
         if (t < L.t0 - 50) return null;
         if (t > L.t1 + 50) continue;
         for (const n of L.notes) if (t >= n.t0 && t < n.t1) return n;
-        return null;
+        // le strofe possono essere attaccate o sovrapporsi: guardo anche la successiva
       }
       return null;
     }

@@ -18,6 +18,7 @@
   Delete "$INSTDIR\LICENSE.electron.txt"
   Delete "$INSTDIR\LICENSES.chromium.html"
   Delete "$INSTDIR\vk_swiftshader_icd.json"
+  Delete "$INSTDIR\uninstallerIcon.ico"
   ; la cartella sparisce solo se ormai è vuota
   RMDir "$INSTDIR"
 !macroend

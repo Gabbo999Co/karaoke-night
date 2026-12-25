@@ -23,6 +23,9 @@ CANZONI
 - Per cambiare titolo, artista, anno, lingua, genere o copertina: nella libreria clicca la
   canzone con la rotellina del mouse (oppure selezionala e premi E). Le modifiche finiscono nel file .txt (valgono anche in UltraStar Deluxe);
   la prima volta viene salvata una copia di sicurezza del file originale (.txt.bak).
+- La ricerca non bada ad accenti e ordine delle parole ("perche ti amo" trova "Perché ti amo").
+- Se sposti la cartella delle canzoni su un altro disco, i record restano. Se il disco e' scollegato
+  il programma avvisa e tiene la lista che conosceva.
 - Vai su Canta e scegli la cartella "songs" (quella di UltraStar Deluxe o di USDB Syncer).
 - Se una canzone ha la base senza voce, l'app la usa da sola. La riconosce se il .txt ha la riga
   #INSTRUMENTAL, oppure dal nome del file: "(Instrumental)", "instrumental", "[instr]", "no_vocals".
@@ -38,6 +41,8 @@ TELEFONO COME MICROFONO
   E' normale: il certificato lo crea il tuo PC e non un'azienda esterna.
 - Scrivi il tuo nome, tocca Collegati e consenti il microfono.
 - I tasti sul telefono fanno anche da telecomando (frecce, OK, Indietro).
+- Se la linea cade o il telefono si blocca, si ricollega da solo e riprende il suo posto,
+  anche a meta' canzone e con le sue canzoni in coda.
 - SE LA PAGINA SUL TELEFONO RESTA BIANCA: nella schermata iniziale premi
   "Il telefono non si collega?". Quasi sempre e' il firewall di Windows o la rete di casa
   impostata come "Pubblica" (va messa "Privata").
@@ -46,7 +51,8 @@ FESTA A TURNI
 - Dal menu iniziale, "Festa a turni": scrivi una volta sola i nomi di chi canta
   (i cantanti salvati si aggiungono con un tocco) e premi "Inizia la festa".
 - L'app chiama a turno chi deve cantare, sempre nello stesso giro: "Tocca a Marta!".
-  Nella scheda della canzone il primo cantante e' gia' lei.
+  Nella scheda della canzone il primo cantante e' gia' lei, con il suo telefono
+  se si e' collegata con lo stesso nome.
 - Il turno passa al prossimo quando chi era di turno finisce una canzone. Puoi anche
   saltare un turno, scegliere una "Canzone a sorpresa", mescolare l'ordine o aggiungere
   qualcuno a festa iniziata. "Finisci la festa" porta alla classifica.
@@ -88,12 +94,14 @@ AGGIORNAMENTI AUTOMATICI (novita' 0.7)
 - In Impostazioni > Programma vedi la versione e lo stato degli aggiornamenti.
 - Quando sono attivi, il programma controlla da solo all'avvio, scarica la versione nuova
   e la installa quando lo chiudi (oppure subito con "Riavvia e aggiorna").
+- Gli aggiornamenti vanno nella cartella dove hai installato il programma. Se apri una seconda
+  copia messa altrove, te lo dice.
 
 COMANDI
 - Frecce e Invio per muoverti, Esc per tornare indietro o mettere in pausa, F11 per uscire o rientrare nello schermo intero.
 
 TEST DEL MICROFONO (novita' 0.2)
-- Impostazioni > Test del microfono > Fai il test. Dura 40 secondi:
+- Impostazioni > Test del microfono > Fai il test. Dura mezzo minuto:
   l'app suona una nota (barra grigia) e tu stai zitto, poi la ripeti
   cantando "la" (barra colorata). Il nome della nota e' scritto nella barra.
 - Alla fine vedi l'analisi: ritardo, volume, note prese, casse nel microfono, Wi-Fi.
@@ -123,7 +131,8 @@ Ci sono due ritardi diversi:
   Si trova da solo con il Test del microfono.
 Ordine consigliato: 1) calibra l'audio, 2) fai il test del microfono, 3) canta.
 
-I dati (impostazioni, record) sono salvati in %APPDATA%\Karaoke Night.
+I dati (impostazioni, record, cantanti) sono salvati in %APPDATA%\Karaoke Night.
+I file ".riserva" sono copie di sicurezza: se un file si rovina il programma usa quelle da solo.
 Se qualcosa va storto, l'errore finisce in %APPDATA%\Karaoke Night\errori.txt
 (Impostazioni > Gioco > "Apri il file degli errori"): mandalo a Claude.
 Caratteri Unbounded e Outfit: licenza SIL Open Font License.

@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('karaoke', {
   phoneLibrary: (songs, covers) => ipcRenderer.invoke('phone:library', songs, covers),
   phoneQueue: items => ipcRenderer.invoke('phone:queue', items),
   fullscreen: () => ipcRenderer.invoke('win:fullscreen'),
+  awake: on => ipcRenderer.invoke('win:awake', on),
   openUrl: url => ipcRenderer.invoke('open:url', url),
   quit: () => ipcRenderer.invoke('app:quit'),
   updateGet: () => ipcRenderer.invoke('update:get'),

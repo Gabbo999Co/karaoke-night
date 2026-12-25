@@ -1,5 +1,5 @@
 // Karaoke Night - processo principale (finestra, file, server per i telefoni)
-const { app, BrowserWindow, ipcMain, dialog, session, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, session, shell, powerSaveBlocker } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const fsp = fs.promises;
@@ -15,6 +15,10 @@ if (process.env.KN_TEST) {
   app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
   if (process.env.KN_DATA) app.setPath('userData', process.env.KN_DATA);
 }
+// Una sola finestra alla volta: due copie aperte insieme si rovinerebbero a vicenda i salvataggi e i telefoni.
+const isMain = (process.env.KN_TEST && !process.env.KN_LOCK) || app.requestSingleInstanceLock();
+if (!isMain) app.quit();
+app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 const DATA = () => app.getPath('userData');
 const SETTINGS_FILE = () => path.join(DATA(), 'impostazioni.json');
 const SCORES_FILE = () => path.join(DATA(), 'record.json');
@@ -22,15 +26,58 @@ const PROFILES_FILE = () => path.join(DATA(), 'cantanti.json');
 const LIBRARY_FILE = () => path.join(DATA(), 'libreria.json');
 
 // ---------- utilità file ----------
+// Se un file è illeggibile (spento il PC mentre salvava, disco pieno…) si usa la copia di riserva,
+// e quello rovinato viene messo da parte invece di essere sovrascritto.
 async function readJson(file, fallback) {
-  try { return JSON.parse(await fsp.readFile(file, 'utf8')); } catch { return fallback; }
+  let raw;
+  try { raw = await fsp.readFile(file, 'utf8'); } catch { raw = null; }
+  if (raw != null) {
+    try { return JSON.parse(raw); } catch { try { await fsp.copyFile(file, file + '.rovinato'); } catch {} }
+  }
+  try { return JSON.parse(await fsp.readFile(file + '.riserva', 'utf8')); } catch { return fallback; }
 }
-async function writeJson(file, data) {
+// I salvataggi dello stesso file vanno in fila, uno alla volta: se ne arrivano tanti insieme conta l'ultimo.
+const saving = new Map();     // file -> { next, run }
+const backedUp = new Set();
+const pause = ms => new Promise(r => setTimeout(r, ms));
+function writeJson(file, data) {
+  let q = saving.get(file);
+  if (!q) saving.set(file, q = { next: null, run: null });
+  q.next = JSON.stringify(data, null, 1);
+  if (!q.run) q.run = (async () => {
+    let failed = null;
+    try {
+      while (q.next != null) {
+        const text = q.next; q.next = null;
+        try { await saveText(file, text); failed = null; } catch (e) { failed = e; }
+      }
+    } finally { q.run = null; }
+    if (failed) throw failed;
+  })();
+  return q.run;
+}
+async function saveText(file, text) {
   await fsp.mkdir(path.dirname(file), { recursive: true });
+  if (!backedUp.has(file)) {      // una volta per ogni avvio: copia di riserva dell'ultimo file buono
+    backedUp.add(file);
+    try { JSON.parse(await fsp.readFile(file, 'utf8')); await fsp.copyFile(file, file + '.riserva'); } catch {}
+  }
   const tmp = file + '.tmp';
-  await fsp.writeFile(tmp, JSON.stringify(data, null, 1));
-  await fsp.rename(tmp, file);
+  const h = await fsp.open(tmp, 'w');
+  try { await h.writeFile(text); await h.sync(); } finally { await h.close(); }
+  for (let k = 0; ; k++) {        // su Windows l'antivirus può tenere occupato il file per un attimo
+    try { await fsp.rename(tmp, file); return; }
+    catch (e) { if (k >= 8 || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e; await pause(40 * (k + 1)); }
+  }
 }
+// prima di chiudere aspetto che i salvataggi siano finiti
+let flushed = false;
+app.on('before-quit', e => {
+  const runs = [...saving.values()].map(q => q.run).filter(Boolean);
+  if (flushed || !runs.length) return;
+  e.preventDefault();
+  Promise.race([Promise.allSettled(runs), pause(3000)]).then(() => { flushed = true; app.quit(); });
+});
 function decode(buf) {
   const utf = buf.toString('utf8');
   if (!utf.includes('�')) return utf.replace(/^﻿/, '');
@@ -61,6 +108,7 @@ function guessStem(files, dir, kind, main) {
   return hit ? path.join(dir, hit) : null;
 }
 
+const LIB_VERSION = 2;      // se cambia, all'avvio la libreria salvata viene riletta da sola
 // ---------- scansione della cartella delle canzoni ----------
 async function scanFolder(root, onProgress, maxDepth = 8) {
   const songs = [];
@@ -69,6 +117,9 @@ async function scanFolder(root, onProgress, maxDepth = 8) {
     let entries;
     try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
     const files = entries.filter(e => e.isFile()).map(e => e.name);
+    // "ultime aggiunte": conta quando è arrivata la cartella della canzone, non l'ultima modifica del testo
+    let dirBorn = 0;
+    if (depth > 0 && files.filter(f => /\.txt$/i.test(f)).length === 1) { try { dirBorn = (await fsp.stat(dir)).birthtimeMs || 0; } catch {} }
     const lower = new Map(files.map(f => [f.toLowerCase(), f]));
     const find = name => {
       if (!name) return null;
@@ -89,7 +140,8 @@ async function scanFolder(root, onProgress, maxDepth = 8) {
           find(h.VIDEO);
         if (!audio) continue;
         const imgs = files.filter(x => /\.(jpe?g|png|webp)$/i.test(x));
-        const cover = find(h.COVER) || (imgs.find(x => /\[co\]|cover/i.test(x)) ? path.join(dir, imgs.find(x => /\[co\]|cover/i.test(x))) : null);
+        const noCover = 'COVER' in h && !h.COVER;         // "#COVER:" vuoto = copertina tolta apposta
+        const cover = noCover ? null : find(h.COVER) || (imgs.find(x => /\[co\]|cover/i.test(x)) ? path.join(dir, imgs.find(x => /\[co\]|cover/i.test(x))) : null);
         const video = find(h.VIDEO) || (() => { const v = files.find(x => /\.(mp4|webm|m4v|mov|mkv)$/i.test(x)); return v ? path.join(dir, v) : null; })();
         songs.push({
           id: full,
@@ -105,7 +157,7 @@ async function scanFolder(root, onProgress, maxDepth = 8) {
           instrumental: find(h.INSTRUMENTAL) || guessStem(files, dir, 'instr', audio),
           vocals: find(h.VOCALS) || guessStem(files, dir, 'vocals', audio),
           preview: parseFloat((h.PREVIEWSTART || '').replace(',', '.')) || null,
-          added: stat.mtimeMs
+          added: dirBorn || stat.birthtimeMs || stat.mtimeMs
         });
         const s = songs[songs.length - 1];
         s.url = {};
@@ -120,7 +172,7 @@ async function scanFolder(root, onProgress, maxDepth = 8) {
 }
 
 // ---------- server per i telefoni-microfono ----------
-let phoneServer = null, phoneInfo = null;
+let phoneServer = null, phoneInfo = null, phoneStarting = null;
 const phones = new Map();   // id -> { ws, name, color }
 let phoneLib = { songs: [], covers: [] };   // libreria per i telefoni (solo titoli, artisti e copertine)
 let phoneQueue = [];                         // coda delle canzoni, decisa dalla finestra principale
@@ -161,13 +213,27 @@ async function certificate() {
 const PHONE_DIR = path.join(__dirname, 'phone');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.ttf': 'font/ttf', '.png': 'image/png', '.json': 'application/json' };
 
-async function startPhoneServer(port) {
-  if (phoneServer) return phoneInfo;
-  const { WebSocketServer } = require('ws');
+// indirizzo e codice QR: se il PC cambia rete (o si accende prima del Wi-Fi) vanno rifatti
+async function refreshPhoneInfo(port) {
   const QR = require('qrcode');
+  const list = lanAddresses(), url = `https://${list[0].address}:${port}`;
+  if (!phoneInfo || phoneInfo.url !== url) phoneInfo = { url, port, qr: await QR.toDataURL(url, { margin: 1, width: 360, color: { dark: '#12002b', light: '#ffffff' } }) };
+  phoneInfo.all = list.map(a => ({ url: `https://${a.address}:${port}`, name: a.name }));
+  return phoneInfo;
+}
+function startPhoneServer(port) {
+  if (phoneServer) return refreshPhoneInfo(phoneInfo.port);
+  if (!phoneStarting) phoneStarting = openPhoneServer(port).finally(() => { phoneStarting = null; });
+  return phoneStarting;
+}
+const phoneIds = new Map();    // codice del telefono -> id: se cade la linea e si ricollega resta lo stesso
+let nextPhone = 1;
+async function openPhoneServer(port) {
+  const { WebSocketServer } = require('ws');
   const pems = await certificate();
   const server = https.createServer({ key: pems.private, cert: pems.cert }, async (req, res) => {
-    let p = decodeURIComponent((req.url || '/').split('?')[0]);
+    let p;
+    try { p = decodeURIComponent((req.url || '/').split('?')[0]); } catch { res.writeHead(400); return res.end(); }
     const cm = p.match(/^\/cover\/(\d+)$/);
     if (cm) {
       const file = phoneLib.covers[+cm[1]];
@@ -182,48 +248,62 @@ async function startPhoneServer(port) {
     if (p === '/') p = '/phone.html';
     const base = p.startsWith('/fonts/') ? path.join(__dirname, 'renderer') : PHONE_DIR;
     const file = path.normalize(path.join(base, p));
-    if (!file.startsWith(base)) { res.writeHead(403); return res.end(); }
+    if (!file.startsWith(base + path.sep)) { res.writeHead(403); return res.end(); }
     try {
       const data = await fsp.readFile(file);
       res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
       res.end(data);
     } catch { res.writeHead(404); res.end('Non trovato'); }
   });
-  const wss = new WebSocketServer({ server });
-  let nextId = 1;
+  const wss = new WebSocketServer({ server, maxPayload: 64 * 1024 });
+  wss.on('error', () => {});          // la porta occupata è gestita qui sotto: si prova la successiva
   wss.on('connection', ws => {
-    const id = 'tel' + nextId++;
+    let id = null;
+    ws.alive = true;
+    const say = m => { try { ws.send(JSON.stringify(m)); } catch {} };
+    ws.on('pong', () => { ws.alive = true; });
     ws.on('message', raw => {
+      ws.alive = true;
       let m; try { m = JSON.parse(raw); } catch { return; }
+      if (!m || typeof m !== 'object') return;
       if (m.t === 'hello') {
-        phones.set(id, { ws, name: String(m.name || 'Telefono').slice(0, 24), color: m.color });
+        const uid = /^[\w-]{8,40}$/.test(String(m.uid || '')) ? m.uid : null;
+        id = id || (uid && phoneIds.get(uid)) || 'tel' + nextPhone++;
+        if (uid) phoneIds.set(uid, id);
+        const old = phones.get(id);
+        if (old && old.ws !== ws) { try { old.ws.close(4001, 'sostituito'); } catch {} }
+        const color = /^#[0-9a-f]{6}$/i.test(String(m.color)) ? m.color : null;
+        phones.set(id, { ws, name: String(m.name || 'Telefono').trim().slice(0, 18) || 'Telefono', color });
         sendPhones();
-        ws.send(JSON.stringify({ t: 'welcome', id }));
-        ws.send(JSON.stringify({ t: 'queue', items: phoneQueue }));
-      } else if (m.t === 'p' && win) {
-        win.webContents.send('phone-pitch', { id, p: m.p, r: m.r });
-      } else if (m.t === 'key' && win) {
-        win.webContents.send('phone-key', { id, key: String(m.key).slice(0, 12) });
-      } else if (m.t === 'lib?') {
-        ws.send(JSON.stringify({ t: 'lib', songs: phoneLib.songs }));
-      } else if ((m.t === 'enqueue' || m.t === 'unqueue') && win && phones.has(id)) {
-        win.webContents.send('phone-queue', { id, name: phones.get(id).name, action: m.t, song: Number(m.song), entry: String(m.entry || '').slice(0, 40) });
+        say({ t: 'welcome', id });
+        say({ t: 'queue', items: phoneQueue });
+        return;
       }
+      if (m.t === 'lib?') { say({ t: 'lib', songs: phoneLib.songs }); return; }
+      const me = id && phones.get(id);
+      if (!me || me.ws !== ws || !win) return;
+      if (m.t === 'p') win.webContents.send('phone-pitch', { id, p: Number.isFinite(m.p) ? m.p : null, r: Number.isFinite(m.r) ? m.r : 0 });
+      else if (m.t === 'key') win.webContents.send('phone-key', { id, key: String(m.key).slice(0, 12) });
+      else if (m.t === 'enqueue' || m.t === 'unqueue') win.webContents.send('phone-queue', { id, name: me.name, action: m.t, song: Number(m.song), entry: String(m.entry || '').slice(0, 40) });
     });
-    ws.on('close', () => { phones.delete(id); sendPhones(); });
+    ws.on('close', () => { if (id && phones.get(id) && phones.get(id).ws === ws) { phones.delete(id); sendPhones(); } });
     ws.on('error', () => {});
   });
+  // i telefoni spenti o usciti dal Wi-Fi non avvisano: chi non risponde per 10 secondi viene tolto dalla lista
+  setInterval(() => {
+    for (const ws of wss.clients) { if (!ws.alive) { ws.terminate(); continue; } ws.alive = false; try { ws.ping(); } catch {} }
+  }, 5000).unref();
   for (let tryPort = port; tryPort < port + 20; tryPort++) {
     const ok = await new Promise(resolve => {
-      server.once('error', () => resolve(false));
-      server.listen(tryPort, '0.0.0.0', () => resolve(true));
+      const fail = () => resolve(false);
+      server.once('error', fail);
+      server.listen(tryPort, '0.0.0.0', () => { server.off('error', fail); resolve(true); });
     });
     if (ok) {
-      const url = `https://${lanAddress()}:${tryPort}`;
+      server.on('error', () => {});
+      const info = await refreshPhoneInfo(tryPort);
       phoneServer = server;
-      phoneInfo = { url, port: tryPort, qr: await QR.toDataURL(url, { margin: 1, width: 360, color: { dark: '#12002b', light: '#ffffff' } }),
-        all: lanAddresses().map(a => ({ url: `https://${a.address}:${tryPort}`, name: a.name })) };
-      return phoneInfo;
+      return info;
     }
   }
   throw new Error('Nessuna porta libera per i telefoni');
@@ -244,6 +324,11 @@ function createWindow() {
   if (!process.env.KN_TEST) win.setFullScreen(true);     // parte subito a schermo intero (F11 per uscire)
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.on('closed', () => { win = null; });
+  win.webContents.on('render-process-gone', (e, d) => {
+    if (d.reason === 'clean-exit' || !win) return;
+    fsp.appendFile(path.join(DATA(), 'errori.txt'), `[${new Date().toLocaleString('it-IT')}] v${app.getVersion()} finestra chiusa di colpo: ${d.reason}\n\n`).catch(() => {});
+    win.reload();
+  });
   if (process.env.KN_TEST) win.webContents.once('did-finish-load', () => runTest().catch(e => { console.error(e); app.exit(1); }));
 }
 
@@ -261,9 +346,11 @@ function migrateOldData() {
 }
 
 app.whenReady().then(() => {
+  if (!isMain) return;
   if (!process.env.KN_TEST) migrateOldData();
-  session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(perm === 'media' || perm === 'fullscreen'));
-  session.defaultSession.setPermissionCheckHandler((wc, perm) => perm === 'media' || perm === 'fullscreen');
+  const ALLOWED = ['media', 'fullscreen', 'clipboard-sanitized-write'];     // microfono, schermo intero, "Copia rapporto"
+  session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(ALLOWED.includes(perm)));
+  session.defaultSession.setPermissionCheckHandler((wc, perm) => ALLOWED.includes(perm));
 
   ipcMain.handle('settings:get', () => readJson(SETTINGS_FILE(), {}));
   ipcMain.handle('settings:set', (e, s) => writeJson(SETTINGS_FILE(), s));
@@ -271,17 +358,24 @@ app.whenReady().then(() => {
   ipcMain.handle('scores:set', (e, s) => writeJson(SCORES_FILE(), s));
   ipcMain.handle('profiles:get', () => readJson(PROFILES_FILE(), { list: [], history: [] }));
   ipcMain.handle('profiles:set', (e, s) => writeJson(PROFILES_FILE(), s));
-  ipcMain.handle('library:cached', () => readJson(LIBRARY_FILE(), null));
+  ipcMain.handle('library:cached', async () => { const l = await readJson(LIBRARY_FILE(), null); return l && { ...l, old: l.v !== LIB_VERSION }; });
   ipcMain.handle('folder:pick', async () => {
     const r = await dialog.showOpenDialog(win, { title: 'Scegli la cartella delle canzoni', properties: ['openDirectory'] });
     return r.canceled ? null : r.filePaths[0];
   });
   ipcMain.handle('library:scan', async (e, folders) => {
-    const all = [];
-    for (const f of folders) all.push(...await scanFolder(f, n => win && win.webContents.send('scan-progress', n)));
-    const lib = { scanned: Date.now(), folders, songs: all };
+    const prev = await readJson(LIBRARY_FILE(), null);
+    const byId = new Map(), missing = [];
+    for (const f of folders) {
+      let list;
+      // disco scollegato o cartella spostata: tengo le canzoni che conoscevo invece di svuotare la libreria
+      try { await fsp.readdir(f); list = await scanFolder(f, n => win && win.webContents.send('scan-progress', n)); }
+      catch { missing.push(f); list = ((prev && prev.songs) || []).filter(s => s.id.startsWith(f.replace(/[\\/]+$/, '') + path.sep)); }
+      for (const s of list) if (!byId.has(s.id)) byId.set(s.id, s);      // cartelle una dentro l'altra: niente doppioni
+    }
+    const lib = { v: LIB_VERSION, scanned: Date.now(), folders, songs: [...byId.values()] };
     await writeJson(LIBRARY_FILE(), lib);
-    return lib;
+    return { ...lib, missing };
   });
   ipcMain.handle('song:text', async (e, file) => decode(await fsp.readFile(file)));
   ipcMain.handle('file:read', async (e, file) => { const b = await fsp.readFile(file); return new Uint8Array(b.buffer, b.byteOffset, b.byteLength); });
@@ -324,7 +418,7 @@ app.whenReady().then(() => {
   ipcMain.handle('net:firewall', async (e, publicToo) => {
     if (process.platform !== 'win32') return 'non-windows';
     const { execFile } = require('child_process');
-    const exe = process.execPath.replace(/'/g, "''");
+    const exe = process.execPath;             // gli apostrofi vengono raddoppiati una volta sola, qui sotto
     const profile = publicToo ? 'any' : 'private,domain';
     const port = phoneInfo ? phoneInfo.port : 5443;
     const cmd = `netsh advfirewall firewall delete rule name="Karaoke Night - telefoni" >nul 2>&1 & ` +
@@ -359,7 +453,10 @@ app.whenReady().then(() => {
     };
     const dir = path.dirname(txt);
     // copertina: la copio nella cartella della canzone con un nome chiaro
-    if (cover === '') set('COVER', '');
+    if (cover === '') {
+      // riga vuota e non cancellata: altrimenti l'immagine "[CO]" nella cartella verrebbe ripresa da sola
+      set('COVER', 'x'); lines[lines.findIndex(l => /^#COVER\s*:/i.test(l))] = '#COVER:';
+    }
     else if (cover) {
       const clean = s => String(s || '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '').trim() || 'copertina';
       const dest = path.join(dir, `${clean(fields.artist)} - ${clean(fields.title)} [CO]${path.extname(cover).toLowerCase() || '.jpg'}`);
@@ -378,6 +475,14 @@ app.whenReady().then(() => {
     if (lib && lib.songs && found) { const k = lib.songs.findIndex(s => s.id === found.id); if (k >= 0) lib.songs[k] = found; await writeJson(LIBRARY_FILE(), lib); }
     return found || null;
   });
+  // mentre si canta (e per 10 minuti dopo) lo schermo non deve spegnersi: nessuno tocca il mouse
+  let awake = null, awakeT = 0;
+  ipcMain.handle('win:awake', (e, on) => {
+    clearTimeout(awakeT);
+    if (on) { if (awake == null) awake = powerSaveBlocker.start('prevent-display-sleep'); }
+    else awakeT = setTimeout(() => { if (awake != null) { powerSaveBlocker.stop(awake); awake = null; } }, 10 * 60 * 1000);
+    return awake != null;
+  });
   ipcMain.handle('app:quit', () => app.quit());
   ipcMain.handle('update:get', () => ({ ...updState, current: app.getVersion() }));
   ipcMain.handle('update:check', () => { if (updater) updater.checkForUpdates().catch(() => {}); return !!updater; });
@@ -393,9 +498,26 @@ app.on('window-all-closed', () => app.quit());
 let updState = { state: 'off', version: null, percent: 0 };
 let updater = null;
 function sendUpd(patch) { Object.assign(updState, patch); if (win) win.webContents.send('update', updState); }
-function initUpdater() {
+// Windows si ricorda UNA cartella di installazione, ed è lì che vanno gli aggiornamenti. Se questa è una copia
+// messa altrove, aggiornarla da qui non servirebbe a niente (resterebbe sempre vecchia): meglio dirlo.
+const INSTALL_KEY = 'HKCU\\Software\\acb78f21-d35a-5388-aed6-e31255f69480';      // ricavato da appId (electron-builder)
+function installedElsewhere() {
+  if (process.platform !== 'win32') return Promise.resolve(null);
+  return new Promise(resolve => {
+    require('child_process').execFile('reg.exe', ['query', INSTALL_KEY, '/v', 'InstallLocation'], { timeout: 5000, windowsHide: true }, (err, out) => {
+      const m = !err && /InstallLocation\s+REG_SZ\s+(.+)/.exec(out || '');
+      const dir = m && m[1].trim(), here = path.dirname(process.execPath);
+      if (!dir || !fs.existsSync(path.join(dir, path.basename(process.execPath)))) return resolve(null);
+      const norm = d => { try { d = fs.realpathSync.native(d); } catch {} return path.resolve(d).toLowerCase(); };
+      resolve(norm(dir) === norm(here) ? null : dir);
+    });
+  });
+}
+async function initUpdater() {
   if (!app.isPackaged || process.env.KN_TEST) return;
   if (!fs.existsSync(path.join(process.resourcesPath, 'app-update.yml'))) return;
+  const other = await installedElsewhere();
+  if (other) { sendUpd({ state: 'other', where: other }); return; }
   try { updater = require('electron-updater').autoUpdater; } catch { return; }
   // l'installer scaricato serve solo per installare: all'avvio successivo non serve più
   try { fs.rmSync(path.join(process.env.LOCALAPPDATA || app.getPath('temp'), 'karaoke-night-updater', 'pending'), { recursive: true, force: true }); } catch {}
@@ -408,7 +530,7 @@ function initUpdater() {
   updater.on('download-progress', p => sendUpd({ state: 'downloading', percent: Math.round(p.percent || 0) }));
   updater.on('update-downloaded', i => sendUpd({ state: 'ready', version: i.version }));
   updater.on('error', e => { sendUpd({ state: 'error' }); fsp.appendFile(path.join(app.getPath('userData'), 'errori.txt'), `[${new Date().toISOString()}] aggiornamento: ${e && e.message}\n`).catch(() => {}); });
-  updState.state = 'idle';
+  sendUpd({ state: 'idle' });
   setTimeout(() => updater.checkForUpdates().catch(() => {}), 8000);
   setInterval(() => { if (updState.state !== 'ready') updater.checkForUpdates().catch(() => {}); }, 4 * 3600 * 1000);
 }

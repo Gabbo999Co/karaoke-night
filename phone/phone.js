@@ -7,7 +7,11 @@ const NAMES = ['Do', 'Do♯', 'Re', 'Re♯', 'Mi', 'Fa', 'Fa♯', 'Sol', 'Sol♯
 let color = COLORS[0], myName = '', myId = null;
 let ws = null, ctx = null, an = null, buf = null, wake = null, timer = 0, toastT = 0;
 let songs = [], queue = [], libAsked = false;
-const added = new Set();
+let marks = [], asked = null, stream = null, closed = false;
+// codice di questo telefono: se cade la linea, il PC lo riconosce e gli ridà lo stesso posto (anche a metà canzone)
+let uid = '';
+const newUid = () => Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+try { uid = localStorage.getItem('kn-uid') || ''; if (!uid) localStorage.setItem('kn-uid', uid = newUid()); } catch (e) { uid = newUid(); }
 try { $('name').value = localStorage.getItem('kn-name') || ''; color = localStorage.getItem('kn-color') || color; } catch (e) {}
 
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
@@ -46,13 +50,17 @@ function detect(buf, sr) {
 
 async function startMic() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('Questo browser non può usare il microfono. Prova con Chrome o Safari aggiornati.');
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false } });
+  if (stream) stream.getTracks().forEach(t => { t.onended = null; t.stop(); });
+  if (ctx) { ctx.close().catch(() => {}); ctx = null; an = null; }
+  stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false } });
   ctx = new (window.AudioContext || window.webkitAudioContext)();
   if (ctx.state === 'suspended') await ctx.resume();
   an = ctx.createAnalyser(); an.fftSize = 2048; buf = new Float32Array(an.fftSize);
   ctx.createMediaStreamSource(stream).connect(an);
   clearInterval(timer); timer = setInterval(tick, 20);
   try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
+  // una telefonata o un'altra app si è presa il microfono: lo dico, con il pulsante per riattivarlo
+  stream.getTracks()[0].onended = () => { clearInterval(timer); an = null; send({ t: 'p', p: null, r: 0 }); $('micOn').hidden = true; $('micOff').hidden = false; toast('Il microfono si è spento.'); };
   $('micOn').hidden = false; $('micOff').hidden = true;
 }
 function tick() {
@@ -77,17 +85,23 @@ async function join(withMic) {
   $('join').hidden = true; $('app').hidden = false; $('who').textContent = myName;
   open();
 }
+let openT = 0;
 function open() {
+  clearTimeout(openT);
+  if (ws) { ws.onclose = ws.onmessage = null; try { ws.close(); } catch (e) {} }
   ws = new WebSocket('wss://' + location.host);
-  ws.onopen = () => { send({ t: 'hello', name: myName, color }); $('state').textContent = 'collegato'; if (libAsked) send({ t: 'lib?' }); };
-  ws.onclose = () => { $('state').textContent = 'riconnessione…'; setTimeout(open, 1500); };
+  ws.onopen = () => { send({ t: 'hello', name: myName, color, uid }); $('state').textContent = 'collegato'; if (libAsked) send({ t: 'lib?' }); };
+  ws.onclose = ev => {
+    if (ev.code === 4001) { closed = true; $('state').textContent = 'aperto in un\'altra scheda'; return; }
+    $('state').textContent = 'riconnessione…'; openT = setTimeout(open, 1500);
+  };
   ws.onerror = () => {};
   ws.onmessage = ev => {
     let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
     if (m.t === 'welcome') myId = m.id;
     else if (m.t === 'lib') { songs = m.songs || []; renderSongs(); }
-    else if (m.t === 'queue') { queue = m.items || []; renderQueue(); }
-    else if (m.t === 'note') toast(m.text);
+    else if (m.t === 'queue') { queue = m.items || []; renderQueue(); markSongs(); }
+    else if (m.t === 'note') { asked = null; toast(m.text); }
   };
 }
 $('go').onclick = () => join(true);
@@ -105,10 +119,17 @@ for (const b of document.querySelectorAll('[data-tab]')) b.onclick = () => {
 
 // ---------- canzoni ----------
 const initials = t => (t || '?').split(/\s+/).slice(0, 2).map(w => w[0] || '').join('').toUpperCase();
+const plain = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’‘`´]/g, "'").toLowerCase();
+const inQueue = s => queue.some(q => q.phone && q.phone === myId && q.title === s.t && q.artist === s.a);
+// la spunta segue la coda vera: torna "+" quando la canzone è stata cantata o tolta
+function markSongs() {
+  for (const [s, b] of marks) { const on = inQueue(s); b.className = 'add' + (on ? ' done' : ''); b.textContent = on ? '✓' : '+'; }
+  if (asked && inQueue(asked)) { toast('In coda: ' + asked.t); asked = null; }
+}
 function renderSongs() {
-  const q = $('q').value.trim().toLowerCase();
-  const list = q ? songs.filter(s => (s.t + ' ' + s.a).toLowerCase().includes(q)) : songs;
-  const ul = $('songs'); ul.textContent = '';
+  const q = plain($('q').value).split(/\s+/).filter(Boolean);
+  const list = q.length ? songs.filter(s => { const h = plain(s.t + ' ' + s.a); return q.every(w => h.includes(w)); }) : songs;
+  const ul = $('songs'); ul.textContent = ''; marks = [];
   const shown = list.slice(0, 150);
   for (const s of shown) {
     const li = el('li', 'song');
@@ -119,15 +140,20 @@ function renderSongs() {
     const chips = el('div', 'chips');
     if (s.d) chips.append(el('i', null, 'Duetto'));
     if (chips.children.length) mid.append(chips);
-    const add = el('button', 'add' + (added.has(s.i) ? ' done' : ''), added.has(s.i) ? '✓' : '+');
+    const add = el('button', 'add', '+'); marks.push([s, add]);
     add.setAttribute('aria-label', 'Metti in coda ' + s.t);
-    add.onclick = () => { send({ t: 'enqueue', song: s.i }); added.add(s.i); add.className = 'add done'; add.textContent = '✓'; toast('In coda: ' + s.t); if (navigator.vibrate) navigator.vibrate(15); };
+    add.onclick = () => {
+      if (inQueue(s)) { toast('È già in coda.'); return; }
+      if (!ws || ws.readyState !== 1) { toast('Non sono collegato al PC: riprovo tra un attimo.'); return; }
+      asked = s; send({ t: 'enqueue', song: s.i }); if (navigator.vibrate) navigator.vibrate(15);
+    };
     li.append(art, mid, add);
     ul.append(li);
   }
   $('songsHint').textContent = !songs.length ? 'Nessuna canzone: sul PC scegli la cartella delle canzoni.'
     : !list.length ? 'Nessuna canzone trovata.'
     : list.length > shown.length ? `Ne vedi ${shown.length} su ${list.length}: scrivi qualcosa per cercare.` : '';
+  markSongs();
 }
 $('q').addEventListener('input', renderSongs);
 
@@ -146,7 +172,12 @@ function renderQueue() {
   $('qBadge').hidden = !queue.length; $('qBadge').textContent = queue.length;
 }
 
+// torno sulla pagina dopo aver bloccato il telefono: riaccendo microfono e collegamento senza aspettare
 document.addEventListener('visibilitychange', async () => {
-  if (document.visibilityState === 'visible' && an) { try { wake = await navigator.wakeLock.request('screen'); } catch (e) {} if (ctx && ctx.state === 'suspended') ctx.resume(); }
+  if (document.visibilityState !== 'visible' || $('app').hidden) return;
+  if (closed || !ws || ws.readyState > 1) { closed = false; open(); }
+  if (!an) return;
+  if (ctx && ctx.state !== 'running') ctx.resume().catch(() => {});
+  try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
 });
 }
