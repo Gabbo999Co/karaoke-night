@@ -43,6 +43,11 @@ TELEFONO COME MICROFONO
 - I tasti sul telefono fanno anche da telecomando (frecce, OK, Indietro).
 - Se la linea cade o il telefono si blocca, si ricollega da solo e riprende il suo posto,
   anche a meta' canzone e con le sue canzoni in coda.
+- Anche il microfono si controlla da solo: se il telefono lo ferma (chiamata, altra app, risparmio
+  energetico) o il Wi-Fi si perde, dopo qualche secondo riparte senza toccare niente.
+- Se la voce non arriva, durante la canzone compare un avviso accanto al nome di chi canta.
+- Durante la canzone tieni lo schermo del telefono acceso, spegni il risparmio energetico
+  e non aprire altre app che usano il microfono.
 - SE LA PAGINA SUL TELEFONO RESTA BIANCA: nella schermata iniziale premi
   "Il telefono non si collega?". Quasi sempre e' il firewall di Windows o la rete di casa
   impostata come "Pubblica" (va messa "Privata").
@@ -134,5 +139,6 @@ Ordine consigliato: 1) calibra l'audio, 2) fai il test del microfono, 3) canta.
 I dati (impostazioni, record, cantanti) sono salvati in %APPDATA%\Karaoke Night.
 I file ".riserva" sono copie di sicurezza: se un file si rovina il programma usa quelle da solo.
 Se qualcosa va storto, l'errore finisce in %APPDATA%\Karaoke Night\errori.txt
+Quello che succede ai telefoni (scollegati, microfono fermo...) e' in telefoni.txt, stessa cartella.
 (Impostazioni > Gioco > "Apri il file degli errori"): mandalo a Claude.
 Caratteri Unbounded e Outfit: licenza SIL Open Font License.

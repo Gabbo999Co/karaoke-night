@@ -11,6 +11,7 @@ let library = { songs: [] };
 let scores = {};
 let phones = [];                       // telefoni collegati
 const phoneData = new Map();           // id -> { p, r, at }
+const phoneState = new Map();          // id -> 'ok' | 'dead' (microfono del telefono fermo)
 const arrivals = new Map();            // id -> istanti di arrivo dei dati (per l'analisi)
 let toastT = 0;
 
@@ -145,6 +146,7 @@ K.on('phone-pitch', d => {
   phoneData.set(d.id, { p: d.p, r: d.r, at: now });
   if (G && !G.master.paused && !G.ended) { const a = arrivals.get(d.id); if (a && a.length < 40000) a.push(now); }
 });
+K.on('phone-state', d => phoneState.set(d.id, d.s));
 function renderPhones() {
   const box = $('phoneList'); box.textContent = '';
   if (!phones.length) { box.append(el('p', 'muted small', 'Nessun telefono collegato.')); return; }
@@ -214,13 +216,15 @@ async function openMic(deviceId) {
     echoCancellation: true, noiseSuppression: false, autoGainControl: false } });
   const ctx = new AudioContext();
   const an = ctx.createAnalyser(); an.fftSize = 2048;
-  ctx.createMediaStreamSource(stream).connect(an);
-  const m = { ctx, an, buf: new Float32Array(an.fftSize), stream, frame: -1, last: { p: null, r: 0 } };
+  const src = ctx.createMediaStreamSource(stream); src.connect(an);
+  ctx.onstatechange = () => { if (ctx.state === 'suspended') ctx.resume().catch(() => {}); };
+  stream.getTracks()[0].onended = () => toast('Il microfono del PC si è scollegato.', 7000);
+  const m = { ctx, src, an, buf: new Float32Array(an.fftSize), stream, frame: -1, last: { p: null, r: 0 } };
   pcMics.set(deviceId, m);
   return m;
 }
 function closeMics() {
-  for (const m of pcMics.values()) { m.stream.getTracks().forEach(t => t.stop()); m.ctx.close(); }
+  for (const m of pcMics.values()) { m.ctx.onstatechange = null; m.stream.getTracks().forEach(t => t.stop()); m.ctx.close(); }
   pcMics.clear();
 }
 let frameNo = 0;
@@ -1438,12 +1442,14 @@ function restart() {
   $('pause').hidden = true; $('results').hidden = true; $('diag').hidden = true;
   G.ended = false;
   G.master.currentTime = G.startAt;
-  for (const p of G.players) { p.scorer = new Engine.Scorer(p.track, settings.tol); p.particles = []; p.diag = []; p.view = null; p.stab.reset(); p.lineIdx = 0; p.combo = 0; p.best = 0; p.perfect = 0; p.golds = 0; if (p.kind === 'phone') arrivals.set(p.id, []); }
+  for (const p of G.players) { p.scorer = new Engine.Scorer(p.track, settings.tol); p.particles = []; p.diag = []; p.view = null; p.stab.reset(); p.lineIdx = 0; p.combo = 0; p.best = 0; p.perfect = 0; p.golds = 0; p.heard = false; p.lowFor = 0; p.warnAt = null; if (p.kind === 'phone') arrivals.set(p.id, []); }
+  G.logged = false;
   G.shownLines = {}; delete $('lyrics').dataset.key;
   G.master.play().catch(() => {});
 }
 function quitSong() {
   $('pause').hidden = true; $('results').hidden = true; $('diag').hidden = true;
+  logVoice();
   const wasTest = G && G.song.isTest, songId = G && G.song.id;
   if (G) {
     G.master.onended = null; G.master.dispose();
@@ -1474,8 +1480,9 @@ function buildLaneLabels() {
     l.append(el('span', 'dot'), el('span', 'nm', p.name));
     const s = el('div', 'lane-score', '0'); s.style.color = p.color;
     const c = el('div', 'lane-combo'); c.style.color = p.color;
-    box.append(l, s, c);
-    p.ui = { label: l, score: s, combo: c };
+    const w = el('div', 'lane-warn'); w.hidden = true;
+    box.append(l, s, c, w);
+    p.ui = { label: l, score: s, combo: c, warn: w };
   }
 }
 function placeLabels(rects) {
@@ -1484,7 +1491,31 @@ function placeLabels(rects) {
     Object.assign(p.ui.label.style, { left: r.x + 14 + 'px', top: r.y + 10 + 'px' });
     Object.assign(p.ui.score.style, { right: (canvas.clientWidth - r.x - r.w + 16) + 'px', top: r.y + 6 + 'px' });
     Object.assign(p.ui.combo.style, { right: (canvas.clientWidth - r.x - r.w + 18) + 'px', top: r.y + 6 + parseFloat(getComputedStyle(p.ui.score).fontSize) * 1.25 + 'px' });
+    Object.assign(p.ui.warn.style, { left: r.x + r.w / 2 + 'px', top: r.y + 12 + 'px', maxWidth: r.w * 0.62 + 'px' });
   });
+}
+// Se la voce non arriva lo scrivo sulla corsia, invece di lasciar cantare a vuoto.
+function voiceWarning(p, d, note, dt) {
+  if (p.kind === 'phone') {
+    const last = phoneData.get(p.id);
+    if (!last || performance.now() - last.at > 1200) return 'Non arriva la voce dal telefono: controlla che lo schermo sia acceso';
+    if (phoneState.get(p.id) === 'dead') return 'Il microfono del telefono si è fermato: lo sto riavviando';
+  }
+  if (d.r >= 0.01) { p.heard = true; p.lowFor = 0; }
+  else if (note && p.heard) p.lowFor = (p.lowFor || 0) + dt;       // conta solo mentre ci sarebbe da cantare
+  return p.lowFor > 8000 ? 'Ti sento pianissimo: avvicina ' + (p.kind === 'phone' ? 'il telefono' : 'il microfono') : '';
+}
+// riassunto per il registro: ogni mezzo minuto quanti dati sono arrivati, quanta voce e a che volume
+function logVoice() {
+  if (!G || G.logged || G.song.isTest) return;
+  G.logged = true;
+  for (const p of G.players) {
+    if (!p.diag.length || p.kind !== 'phone') continue;
+    const bl = new Map();
+    for (const [t, pi, r] of p.diag) { const k = Math.floor(t / 30000); const b = bl.get(k) || { n: 0, d: 0, v: 0, r: 0 }; b.n++; if (r > 0) { b.d++; b.r += r; } if (pi != null) b.v++; bl.set(k, b); }
+    const txt = [...bl].map(([k, b]) => `${Math.floor(k / 2)}:${k % 2 ? '30' : '00'} dati ${Math.round(b.d / b.n * 100)}% voce ${Math.round(b.v / b.n * 100)}% vol ${(b.d ? b.r / b.d : 0).toFixed(3)}`).join(' | ');
+    K.logPhone(`${p.name}: "${G.S.title}" – ${txt}`);
+  }
 }
 
 // ----- disegno -----
@@ -1883,6 +1914,8 @@ function frame() {
       if (playing) {
         if (p.diag.length < 60000) p.diag.push([raw, d.p, d.r]);
         const res = p.scorer.update(now - latencyOf(p), d.p, d.r);
+        const warn = voiceWarning(p, d, res.note, Math.min(100, raw - (p.warnAt == null ? raw : p.warnAt))); p.warnAt = raw;
+        if (p.ui.warn.textContent !== warn) { p.ui.warn.textContent = warn; p.ui.warn.hidden = !warn; }
         p.hitting = res.good; p.hitGold = res.good && res.note && res.note.w === 2;
       }
       stepParticles(p);
@@ -1929,7 +1962,8 @@ async function finishSong() {
   G.ended = true;
   G.master.pause();
   if (G.song.isTest) { openDiag(); return; }
-  for (const p of G.players) judgeLines(p, null, Infinity);
+  logVoice();
+  for (const p of G.players) { judgeLines(p, null, Infinity); p.ui.warn.hidden = true; }
   const prima = new Map(G.players.map(p => [p.name, findProfile(p.name)]).filter(x => x[1]).map(([n, pr]) => [n, profileStats(pr)]));
   const res = G.players.map(p => ({ name: p.name, color: p.color, score: p.scorer.score(), perfect: p.perfect, combo: p.best, golds: p.golds }));
   res.sort((a, b) => b.score - a.score);

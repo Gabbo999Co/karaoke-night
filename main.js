@@ -226,6 +226,16 @@ function startPhoneServer(port) {
   if (!phoneStarting) phoneStarting = openPhoneServer(port).finally(() => { phoneStarting = null; });
   return phoneStarting;
 }
+// registro dei telefoni: se la voce sparisce, qui c'è scritto quando e perché
+let phoneLogRun = Promise.resolve();
+function logPhone(text) {
+  const file = path.join(DATA(), 'telefoni.txt'), line = `[${new Date().toLocaleString('it-IT')}] ${text}\n`;
+  phoneLogRun = phoneLogRun.then(async () => {
+    try { if ((await fsp.stat(file)).size > 300000) { const old = await fsp.readFile(file, 'utf8'); await fsp.writeFile(file, old.slice(-150000)); } } catch {}
+    await fsp.appendFile(file, line);
+  }).catch(() => {});
+  return phoneLogRun;
+}
 const phoneIds = new Map();    // codice del telefono -> id: se cade la linea e si ricollega resta lo stesso
 let nextPhone = 1;
 async function openPhoneServer(port) {
@@ -257,7 +267,7 @@ async function openPhoneServer(port) {
   });
   const wss = new WebSocketServer({ server, maxPayload: 64 * 1024 });
   wss.on('error', () => {});          // la porta occupata è gestita qui sotto: si prova la successiva
-  wss.on('connection', ws => {
+  wss.on('connection', (ws, req) => {
     let id = null;
     ws.alive = true;
     const say = m => { try { ws.send(JSON.stringify(m)); } catch {} };
@@ -274,19 +284,23 @@ async function openPhoneServer(port) {
         if (old && old.ws !== ws) { try { old.ws.close(4001, 'sostituito'); } catch {} }
         const color = /^#[0-9a-f]{6}$/i.test(String(m.color)) ? m.color : null;
         phones.set(id, { ws, name: String(m.name || 'Telefono').trim().slice(0, 18) || 'Telefono', color });
+        logPhone(`${phones.get(id).name}: collegato (${String(req.headers['user-agent'] || '').slice(0, 160)})`);
         sendPhones();
         say({ t: 'welcome', id });
         say({ t: 'queue', items: phoneQueue });
         return;
       }
+      if (m.t === 'ping') { say({ t: 'pong' }); return; }
       if (m.t === 'lib?') { say({ t: 'lib', songs: phoneLib.songs }); return; }
       const me = id && phones.get(id);
       if (!me || me.ws !== ws || !win) return;
       if (m.t === 'p') win.webContents.send('phone-pitch', { id, p: Number.isFinite(m.p) ? m.p : null, r: Number.isFinite(m.r) ? m.r : 0 });
+      else if (m.t === 'mic') win.webContents.send('phone-state', { id, s: m.s === 'dead' ? 'dead' : 'ok' });
+      else if (m.t === 'log') logPhone(`${me.name}: ${String(m.text || '').replace(/\s+/g, ' ').slice(0, 200)}`);
       else if (m.t === 'key') win.webContents.send('phone-key', { id, key: String(m.key).slice(0, 12) });
       else if (m.t === 'enqueue' || m.t === 'unqueue') win.webContents.send('phone-queue', { id, name: me.name, action: m.t, song: Number(m.song), entry: String(m.entry || '').slice(0, 40) });
     });
-    ws.on('close', () => { if (id && phones.get(id) && phones.get(id).ws === ws) { phones.delete(id); sendPhones(); } });
+    ws.on('close', code => { if (id && phones.get(id) && phones.get(id).ws === ws) { logPhone(`${phones.get(id).name}: scollegato (codice ${code})`); phones.delete(id); sendPhones(); } });
     ws.on('error', () => {});
   });
   // i telefoni spenti o usciti dal Wi-Fi non avvisano: chi non risponde per 10 secondi viene tolto dalla lista
@@ -398,6 +412,7 @@ app.whenReady().then(() => {
     const line = `[${new Date().toLocaleString('it-IT')}] v${app.getVersion()} ${String(text).slice(0, 4000)}\n\n`;
     try { await fsp.appendFile(path.join(DATA(), 'errori.txt'), line); } catch {}
   });
+  ipcMain.handle('log:phone', (e, text) => logPhone(String(text).slice(0, 4000)));
   ipcMain.handle('log:open', () => shell.openPath(path.join(DATA(), 'errori.txt')));
   // ---- aiuto per il collegamento dei telefoni (Windows) ----
   ipcMain.handle('net:profiles', async () => {

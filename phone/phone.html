@@ -62,6 +62,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .song .chips i { font-style: normal; font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--dim); }
 .add { width: 48px; height: 48px; border-radius: 50%; border: 0; background: var(--c); color: #12002b; font-size: 28px; font-weight: 800; line-height: 1; box-shadow: 0 0 12px var(--c); }
 .add.done { background: #b6ff3b; box-shadow: 0 0 12px #b6ff3b; font-size: 22px; }
+#awake.bad { color: #ffb02e; }
+.ring.bad { opacity: .35; }
 .hint { color: var(--dim); text-align: center; font-size: 15px; padding: 10px; }
 /* coda */
 .qitem { display: grid; grid-template-columns: 34px 1fr auto; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 16px; background: rgba(255,255,255,.05); }
@@ -90,7 +92,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   <div class="page" id="pMic">
     <div id="micOn">
       <div class="ring" id="ring"><b id="note">—</b><small>la tua nota</small></div>
-      <p class="center">Tieni lo schermo acceso mentre canti.</p>
+      <p class="center" id="awake">Tieni lo schermo acceso mentre canti.</p>
     </div>
     <div id="micOff" class="center" hidden>
       <p>Il microfono è spento: sei collegato solo per scegliere le canzoni.</p>

@@ -35,9 +35,10 @@ contextBridge.exposeInMainWorld('karaoke', {
   netSettings: () => ipcRenderer.invoke('net:openSettings'),
   saveReport: text => ipcRenderer.invoke('report:save', text),
   logError: text => ipcRenderer.invoke('log:error', text),
+  logPhone: text => ipcRenderer.invoke('log:phone', text),
   openLog: () => ipcRenderer.invoke('log:open'),
   on: (channel, fn) => {
-    if (!['phones', 'phone-pitch', 'phone-key', 'phone-queue', 'scan-progress', 'update'].includes(channel)) return;
+    if (!['phones', 'phone-pitch', 'phone-key', 'phone-queue', 'phone-state', 'scan-progress', 'update'].includes(channel)) return;
     ipcRenderer.on(channel, (e, data) => fn(data));
   }
 });
